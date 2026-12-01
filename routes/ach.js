@@ -1,0 +1,149 @@
+'use strict';
+
+const express = require('express');
+
+const HOLDER_NAME = /^[\p{L}][\p{L}\p{M} .'-]{1,79}$/u;
+
+function createAchRouter({ store, square, requireAuth }) {
+  const router = express.Router();
+
+  router.post('/api/payments/ach', requireAuth, async (req, res) => {
+    if (!square.isConfigured()) {
+      return res.status(503).json({ error: 'Bank payments are not turned on yet.' });
+    }
+
+    const sourceId = String((req.body && req.body.sourceId) || '').trim();
+    const accountHolderName = String((req.body && req.body.accountHolderName) || '').trim().replace(/\s+/g, ' ');
+    const quotedAmount = String((req.body && req.body.amount) || '');
+
+    if (!HOLDER_NAME.test(accountHolderName)) {
+      return res.status(400).json({ error: 'Enter the first and last name on the bank account.' });
+    }
+    if (!sourceId.startsWith('bauth:')) {
+      return res.status(400).json({ error: 'Bank authorization is missing. Connect the bank account again.' });
+    }
+
+    const note = store.getNote();
+    const due = store.computeAmountDue(note);
+    if (!(due.total > 0)) {
+      return res.status(400).json({ error: 'Nothing is due right now.' });
+    }
+    if (quotedAmount !== due.total.toFixed(2)) {
+      return res.status(409).json({ error: 'The amount due changed. Refresh this page before paying.' });
+    }
+
+    const open = store.getOpenAchIntent(note.noteId);
+    if (open) {
+      return res.status(409).json({
+        error: 'A bank draft is already processing. The balance updates when it clears.',
+      });
+    }
+
+    let intent;
+    try {
+      intent = store.createAchIntent({ note, due, accountHolderName });
+    } catch (err) {
+      const status = err.code === 'ACH_OPEN' ? 409 : 400;
+      return res.status(status).json({ error: err.message || 'This payment cannot be started.' });
+    }
+
+    let created;
+    try {
+      created = await square.createAchPayment({
+        sourceId,
+        amountDollars: due.total,
+        idempotencyKey: intent.idempotencyKey,
+        referenceId: intent.id,
+        note: 'TWB ' + note.noteId,
+      });
+    } catch (err) {
+      store.updateAchIntent(intent.id, {
+        status: 'unknown',
+        failureMessage: 'No response from Square.',
+      });
+      console.error('Square ACH request failed', err.code || err.message);
+      return res.status(502).json({
+        error: 'We could not confirm the bank draft. Do not try again yet. Contact Texas Wealth Builders.',
+      });
+    }
+
+    if (!created.ok) {
+      const declined = created.statusCode >= 400 && created.statusCode < 500;
+      store.updateAchIntent(intent.id, {
+        status: declined ? 'FAILED' : 'unknown',
+        squareStatus: created.code,
+        failureMessage: declined ? 'Square did not accept the bank draft.' : 'Square response was not confirmed.',
+      });
+      console.error('Square ACH create failed', created.statusCode, created.code);
+      if (declined) {
+        return res.status(402).json({
+          error: 'The bank did not accept this draft. Nothing was charged. Try again.',
+        });
+      }
+      return res.status(502).json({
+        error: 'We could not confirm the bank draft. Do not try again yet. Contact Texas Wealth Builders.',
+      });
+    }
+
+    store.updateAchIntent(intent.id, {
+      status: 'PENDING',
+      squarePaymentId: created.payment.id,
+      squareStatus: created.payment.status || 'PENDING',
+    });
+
+    let settled;
+    try {
+      settled = store.settleAchFromSquare(created.payment);
+    } catch (err) {
+      console.error('Square ACH settle failed', err.message);
+      return res.status(502).json({
+        error: 'The bank draft started, and the note was not updated. Contact Texas Wealth Builders.',
+      });
+    }
+
+    return res.json({
+      ok: true,
+      status: settled.status,
+      amount: due.total,
+    });
+  });
+
+  router.post('/webhooks/square', (req, res) => {
+    const cfg = square.webhookConfig();
+    const rawBody = req.rawBody || Buffer.alloc(0);
+    const signature = req.get('x-square-hmacsha256-signature') || '';
+    const valid = square.verifyWebhookSignature({
+      rawBody,
+      signature,
+      signatureKey: cfg.signatureKey,
+      notificationUrl: cfg.notificationUrl,
+    });
+    if (!valid) return res.status(403).json({ error: 'Invalid signature.' });
+
+    let event;
+    try {
+      event = JSON.parse(rawBody.toString('utf8'));
+    } catch (_err) {
+      return res.status(400).json({ error: 'Invalid JSON.' });
+    }
+
+    const type = event && event.type;
+    if (type !== 'payment.updated' && type !== 'payment.created') {
+      return res.json({ ok: true, ignored: true });
+    }
+    const payment = event.data && event.data.object && event.data.object.payment;
+    if (!payment || !payment.id) return res.json({ ok: true, ignored: true });
+
+    try {
+      const settled = store.settleAchFromSquare(payment);
+      return res.json({ ok: true, status: settled.status });
+    } catch (err) {
+      console.error('Square webhook settle failed', err.message);
+      return res.status(500).json({ error: 'Could not record the bank draft.' });
+    }
+  });
+
+  return router;
+}
+
+module.exports = { createAchRouter };

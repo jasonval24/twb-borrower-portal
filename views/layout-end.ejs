@@ -1,7 +1,11 @@
   </main>
   <footer class="site-footer">
     <div class="container footer-inner">
-      <p><strong>DEMO</strong> — Fictional sample note for Texas Wealth Builders / TWB House Buyers. Not live servicing.</p>
+      <% if (squareReady) { %>
+      <p>Texas Wealth Builders · Borrower portal. Bank drafts are processed by Square.</p>
+      <% } else { %>
+      <p><strong>DEMO</strong> — Fictional sample note for Texas Wealth Builders / TWB House Buyers. Bank payments turn on when Square is connected.</p>
+      <% } %>
       <p>McAllen &amp; Rio Grande Valley, TX · Modeled after <a href="https://www.twbhousebuyers.com" target="_blank" rel="noopener">twbhousebuyers.com</a></p>
     </div>
   </footer>

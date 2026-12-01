@@ -8,6 +8,18 @@
   <span class="badge">DEMO NOTE</span>
 </div>
 
+<% if (openAch) { %>
+<div class="alert alert-info">
+  <% if (openAch.status === 'COMPLETED_UNAPPLIED') { %>
+  A bank draft for <%= fmtMoney(openAch.amount) %> cleared and still needs to be matched to this note.
+  <% } else if (openAch.status === 'unknown') { %>
+  A bank draft for <%= fmtMoney(openAch.amount) %> was sent and is waiting on confirmation. Do not pay again.
+  <% } else { %>
+  A bank draft for <%= fmtMoney(openAch.amount) %> is processing. The amount due stays until Square marks it complete.
+  <% } %>
+</div>
+<% } %>
+
 <div class="grid metrics">
   <article class="card metric">
     <h2>Current principal</h2>
