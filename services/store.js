@@ -384,14 +384,74 @@ function writeAch(data) {
   writeJson(ACH_PATH, data);
 }
 
-function buildDueSnapshot(note, due) {
+function paymentChoices(due) {
+  const monthly = money(due.onTimePayment || due.regularPayment || 0);
+  const lateFees = money(due.lateFees || 0);
+  const minimum = money(monthly + lateFees);
+  const balance = money(due.total || 0);
+  const allocations = (due.paymentSplit && due.paymentSplit.allocations) || [];
+  const nextPayment = allocations[0] ? money(allocations[0].total) : monthly;
+  return { monthly, lateFees, minimum, balance, nextPayment };
+}
+
+function selectPayment(due, choice, customAmount) {
+  const choices = paymentChoices(due);
+  if (!(choices.balance > 0) || !(choices.monthly > 0)) {
+    const err = new Error('Nothing is due right now.');
+    err.code = 'NOTHING_DUE';
+    throw err;
+  }
+  if (choice === 'monthly') {
+    return { choice, amount: choices.nextPayment, installments: 1 };
+  }
+  if (choice === 'balance') {
+    return {
+      choice,
+      amount: choices.balance,
+      installments: Math.max(1, due.missedPayments || 1),
+    };
+  }
+  if (choice === 'other') {
+    const amount = money(customAmount);
+    const monthlyCents = Math.round(choices.monthly * 100);
+    const cents = Math.round(amount * 100);
+    if (!monthlyCents || cents <= 0 || cents % monthlyCents !== 0) {
+      const err = new Error(
+        `Enter a multiple of ${choices.monthly.toFixed(2)}. Partial payments are not accepted.`
+      );
+      err.code = 'NOT_MULTIPLE';
+      throw err;
+    }
+    if (cents < Math.round(choices.minimum * 100)) {
+      const err = new Error(
+        `The smallest payment is ${choices.minimum.toFixed(2)}, the monthly payment plus late fees.`
+      );
+      err.code = 'BELOW_MINIMUM';
+      throw err;
+    }
+    if (cents > Math.round(choices.balance * 100)) {
+      const err = new Error('That amount is more than the current balance due.');
+      err.code = 'ABOVE_BALANCE';
+      throw err;
+    }
+    return { choice, amount, installments: cents / monthlyCents };
+  }
+  const err = new Error('Choose a payment amount.');
+  err.code = 'BAD_CHOICE';
+  throw err;
+}
+
+function buildDueSnapshot(note, due, selection) {
   const nextNum = note.state.nextPaymentNumber;
-  const catchUp = Math.max(1, due.missedPayments || 1);
+  const requested =
+    selection && selection.installments
+      ? selection.installments
+      : Math.max(1, due.missedPayments || 1);
   let principal = 0;
   let interest = 0;
   let lastRow = null;
   let covered = 0;
-  for (let i = 0; i < catchUp; i += 1) {
+  for (let i = 0; i < requested; i += 1) {
     const row = findAmortRow(nextNum + i);
     if (!row) break;
     principal = money(principal + row.principal);
@@ -399,17 +459,33 @@ function buildDueSnapshot(note, due) {
     lastRow = row;
     covered += 1;
   }
+  const months = (due.unpaidMonths || []).slice(0, covered);
+  const lateKeys = new Set(due.openLateFeeMonthKeys || []);
+  const lateFeeAmount = money(due.lateFeeAmount || 0);
+  const lateMonths = months.filter((ym) => lateKeys.has(ym));
+  const lateFees = money(lateMonths.length * lateFeeAmount);
+  const split = buildPaymentSplit(
+    {
+      ...due,
+      unpaidMonths: months,
+      openLateFeeMonthKeys: lateMonths,
+      lateFees,
+    },
+    note
+  );
+  const amount =
+    selection && selection.amount != null ? money(selection.amount) : money(split.total || due.total);
   return {
     nextPaymentNumber: nextNum,
     catchUp: covered,
     principal,
     interest,
-    lateFees: money(due.lateFees || 0),
-    amount: money(due.total),
-    unpaidMonths: (due.unpaidMonths || []).slice(),
+    lateFees,
+    amount,
+    unpaidMonths: months,
     lastBalance: lastRow ? money(lastRow.balance) : money(note.state.currentPrincipalBalance),
-    paymentSplit: due.paymentSplit || null,
-    dueDate: (due.unpaidMonths && due.unpaidMonths[0]) || (lastRow && lastRow.dueDate) || null,
+    paymentSplit: split,
+    dueDate: months[0] || (lastRow && lastRow.dueDate) || null,
   };
 }
 
@@ -431,8 +507,8 @@ function updateAchIntent(id, patch) {
   return intent;
 }
 
-function createAchIntent({ note, due, accountHolderName }) {
-  const snapshot = buildDueSnapshot(note, due);
+function createAchIntent({ note, due, accountHolderName, selection }) {
+  const snapshot = buildDueSnapshot(note, due, selection);
   if (!snapshot.catchUp || !(snapshot.amount > 0)) {
     const err = new Error('Nothing is due right now.');
     err.code = 'NOTHING_DUE';
@@ -684,6 +760,8 @@ module.exports = {
   monthKey,
   money,
   computeAmountDue,
+  paymentChoices,
+  selectPayment,
   buildPaymentSplit,
   getOpenAchIntent,
   createAchIntent,

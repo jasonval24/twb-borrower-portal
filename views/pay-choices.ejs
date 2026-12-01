@@ -1,0 +1,28 @@
+<fieldset class="pay-choices">
+  <legend>Payment amount</legend>
+  <label class="choice">
+    <span>
+      <input type="radio" name="choice" value="monthly" checked <%= disabled ? 'disabled' : '' %> />
+      Monthly payment
+    </span>
+    <strong><%= fmtMoney(paymentChoices.nextPayment) %></strong>
+  </label>
+  <label class="choice">
+    <span>
+      <input type="radio" name="choice" value="balance" <%= disabled ? 'disabled' : '' %> />
+      Current balance due
+    </span>
+    <strong><%= fmtMoney(paymentChoices.balance) %></strong>
+  </label>
+  <label class="choice" for="pay-other">
+    <span>
+      <input id="pay-other" type="radio" name="choice" value="other" <%= disabled ? 'disabled' : '' %> />
+      Other amount
+    </span>
+  </label>
+  <label>
+    Amount
+    <input id="pay-custom" name="customAmount" type="number" inputmode="decimal" min="<%= paymentChoices.minimum.toFixed(2) %>" max="<%= paymentChoices.balance.toFixed(2) %>" step="<%= paymentChoices.monthly.toFixed(2) %>" placeholder="<%= paymentChoices.minimum.toFixed(2) %>" <%= disabled ? 'disabled' : '' %> />
+  </label>
+  <p class="hint">Other amount must be a multiple of <%= fmtMoney(paymentChoices.monthly) %>. The smallest payment is <%= fmtMoney(paymentChoices.minimum) %><% if (paymentChoices.lateFees > 0) { %>, the monthly payment plus <%= fmtMoney(paymentChoices.lateFees) %> in late fees<% } %>.</p>
+</fieldset>
