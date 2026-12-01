@@ -39,6 +39,38 @@ function createAchRouter({ store, square, requireAuth }) {
       });
     }
 
+    let recent;
+    try {
+      recent = await square.listRecentPayments();
+    } catch (err) {
+      console.error('Square ACH list failed', err.code || err.message);
+      return res.status(503).json({
+        error: 'Could not check for an existing bank draft. Nothing was charged.',
+      });
+    }
+    const openRemote = recent.find((payment) => {
+      const decoded = square.decodeAchNote(payment);
+      if (!decoded || decoded.noteId !== note.noteId) return false;
+      const status = String(payment.status || '').toUpperCase();
+      if (status === 'FAILED' || status === 'CANCELED') return false;
+      if (status === 'COMPLETED' && store.getPaymentByConfirmation(payment.id)) return false;
+      return status === 'PENDING' || status === 'APPROVED' || status === 'COMPLETED';
+    });
+    if (openRemote) {
+      let settled = { status: 'pending' };
+      try {
+        settled = store.settleAchFromSquare(openRemote);
+      } catch (err) {
+        console.error('Square ACH reconcile failed', err.message);
+      }
+      const cleared = settled.status === 'applied';
+      return res.status(409).json({
+        error: cleared
+          ? 'That bank draft just cleared. Refresh this page before paying.'
+          : 'A bank draft is already processing. The balance updates when it clears.',
+      });
+    }
+
     let intent;
     try {
       intent = store.createAchIntent({ note, due, accountHolderName });
@@ -54,7 +86,7 @@ function createAchRouter({ store, square, requireAuth }) {
         amountDollars: due.total,
         idempotencyKey: intent.idempotencyKey,
         referenceId: intent.id,
-        note: 'TWB ' + note.noteId,
+        note: square.encodeAchNote(intent),
       });
     } catch (err) {
       store.updateAchIntent(intent.id, {

@@ -188,7 +188,12 @@ app.get('/amortization', requireAuth, (req, res) => {
   });
 });
 
-app.get('/pay', requireAuth, (req, res) => {
+app.get('/pay', requireAuth, async (req, res) => {
+  try {
+    await store.reconcileAchFromSquare(store.getNote().noteId);
+  } catch (err) {
+    console.error('Square ACH reconcile failed', err.code || err.message);
+  }
   renderPay(res);
 });
 
@@ -241,7 +246,7 @@ app.listen(PORT, () => {
   console.log(`Demo login: cell ${borrowerPhone() || '(unset)'} / ${DEMO_PASSWORD}`);
   const status = qbo.connectionStatus();
   if (!square.isConfigured()) {
-    console.log('Square: not configured — bank pay button stays off until SQUARE_APPLICATION_ID, SQUARE_LOCATION_ID, and SQUARE_ACCESS_TOKEN are set');
+    console.log('Square: not configured — bank pay stays off until the application id, location id, access token, webhook URL, and webhook signature key are set');
   } else {
     console.log(`Square: ACH ready (${square.publicConfig().environment})`);
   }

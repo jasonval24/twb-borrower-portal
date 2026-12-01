@@ -78,7 +78,7 @@ Tokens from Connect are written to `data/qbo-tokens.json` (gitignored). Rotated 
 
 1. `/pay` shows one button: pay the amount due from a bank account. There is no card field and no PayPal link.
 2. The browser uses Square's Web Payments SDK. Plaid returns a one-time `bauth:` token. The server charges that token for the amount it calculated, in cents.
-3. The draft is saved in `data/ach-intents.json` as pending. The note balance does not change yet.
+3. The draft is saved in `data/ach-intents.json` and on the Square payment. The note balance does not change yet. A deploy can wipe the local file; the Square payment still carries the snapshot, and the portal rebuilds the draft from it. Set `TWB_DATA_DIR` to a persistent disk so the note itself survives deploys.
 4. Square calls `POST /webhooks/square` when the transfer finishes (usually 2 to 3 business days). `COMPLETED` for the same amount applies the snapshotted installments. `FAILED` leaves the balance alone.
 5. A second draft is blocked while one is still processing. QuickBooks is not posted from this page.
 

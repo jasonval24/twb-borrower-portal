@@ -30,7 +30,9 @@ function readConfig() {
     webSdkUrl: sandbox
       ? 'https://sandbox.web.squarecdn.com/v1/square.js'
       : 'https://web.squarecdn.com/v1/square.js',
-    ready: Boolean(applicationId && locationId && accessToken),
+    ready: Boolean(
+      applicationId && locationId && accessToken && webhookSignatureKey && webhookNotificationUrl
+    ),
   };
 }
 
@@ -109,20 +111,87 @@ function decideSettlement(intent, payment) {
   return { action: 'ignore' };
 }
 
+function encodeAchNote(intent) {
+  const snapshot = intent.snapshot || {};
+  const payload = {
+    v: 1,
+    noteId: intent.noteId,
+    intentId: intent.id,
+    next: snapshot.nextPaymentNumber,
+    n: snapshot.catchUp,
+    p: snapshot.principal,
+    i: snapshot.interest,
+    f: snapshot.lateFees,
+    a: snapshot.amount,
+    c: intent.amountCents,
+    b: snapshot.lastBalance,
+    d: snapshot.dueDate || null,
+  };
+  const text = 'TWB1 ' + JSON.stringify(payload);
+  if (text.length > 500) {
+    const err = new Error('Payment note is too long.');
+    err.code = 'NOTE_TOO_LONG';
+    throw err;
+  }
+  return text;
+}
+
+function decodeAchNote(payment) {
+  const text = String((payment && payment.note) || '');
+  if (!text.startsWith('TWB1 ')) return null;
+  let payload;
+  try {
+    payload = JSON.parse(text.slice(5));
+  } catch (_err) {
+    return null;
+  }
+  if (!payload || payload.v !== 1 || !payload.noteId || !payload.intentId) return null;
+  return {
+    id: payload.intentId,
+    noteId: payload.noteId,
+    amount: payload.a,
+    amountCents: payload.c,
+    squarePaymentId: (payment && payment.id) || null,
+    status: 'PENDING',
+    snapshot: {
+      nextPaymentNumber: payload.next,
+      catchUp: payload.n,
+      principal: payload.p,
+      interest: payload.i,
+      lateFees: payload.f,
+      amount: payload.a,
+      lastBalance: payload.b,
+      dueDate: payload.d,
+      paymentSplit: null,
+      unpaidMonths: [],
+    },
+  };
+}
+
+function planSettlementWrite({ paymentExists, noteAtSnapshot }) {
+  if (paymentExists && noteAtSnapshot) return 'finish-note';
+  if (paymentExists && !noteAtSnapshot) return 'already-applied';
+  if (!paymentExists && noteAtSnapshot) return 'write-both';
+  return 'schedule-moved';
+}
+
 function requestJson(cfg, method, apiPath, body) {
-  const payload = JSON.stringify(body);
+  const payload = body == null ? null : JSON.stringify(body);
+  const headers = {
+    Authorization: 'Bearer ' + cfg.accessToken,
+    'Square-Version': SQUARE_VERSION,
+  };
+  if (payload != null) {
+    headers['Content-Type'] = 'application/json';
+    headers['Content-Length'] = Buffer.byteLength(payload);
+  }
   return new Promise((resolve, reject) => {
     const req = https.request(
       {
         hostname: cfg.apiHost,
         path: apiPath,
         method,
-        headers: {
-          Authorization: 'Bearer ' + cfg.accessToken,
-          'Content-Type': 'application/json',
-          'Square-Version': SQUARE_VERSION,
-          'Content-Length': Buffer.byteLength(payload),
-        },
+        headers,
       },
       (res) => {
         const chunks = [];
@@ -143,9 +212,36 @@ function requestJson(cfg, method, apiPath, body) {
       req.destroy(new Error('Square timed out'));
     });
     req.on('error', reject);
-    req.write(payload);
+    if (payload != null) req.write(payload);
     req.end();
   });
+}
+
+async function listRecentPayments() {
+  const cfg = readConfig();
+  if (!cfg.ready) return [];
+  const begin = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
+  const params = new URLSearchParams({
+    begin_time: begin,
+    location_id: cfg.locationId,
+    sort_order: 'DESC',
+    limit: '100',
+  });
+  let response;
+  try {
+    response = await requestJson(cfg, 'GET', '/v2/payments?' + params.toString(), null);
+  } catch (err) {
+    const wrapped = new Error('Square did not respond.');
+    wrapped.code = 'SQUARE_UNAVAILABLE';
+    wrapped.cause = err;
+    throw wrapped;
+  }
+  if (!response.json || response.statusCode < 200 || response.statusCode >= 300) {
+    const err = new Error('Could not list Square payments.');
+    err.code = 'SQUARE_UNAVAILABLE';
+    throw err;
+  }
+  return response.json.payments || [];
 }
 
 async function createAchPayment({ sourceId, amountDollars, idempotencyKey, referenceId, note }) {
@@ -168,7 +264,7 @@ async function createAchPayment({ sourceId, amountDollars, idempotencyKey, refer
     location_id: cfg.locationId,
     autocomplete: true,
     reference_id: String(referenceId).slice(0, 40),
-    note: String(note || 'TWB note payment').slice(0, 500),
+    note: String(note || 'TWB note payment'),
     statement_description_identifier: 'TWBNOTE',
   };
   let response;
@@ -199,5 +295,9 @@ module.exports = {
   toCents,
   verifyWebhookSignature,
   decideSettlement,
+  encodeAchNote,
+  decodeAchNote,
+  planSettlementWrite,
+  listRecentPayments,
   createAchPayment,
 };
