@@ -110,7 +110,7 @@
           <td><%= fmtDate(p.date) %></td>
           <td><%= fmtMoney(p.amount) %></td>
           <td><%= p.method || '—' %></td>
-          <td><a href="/receipt/<%= encodeURIComponent(p.confirmationId) %>"><%= p.confirmationId %></a></td>
+          <td><%= p.confirmationId || '—' %></td>
         </tr>
         <% }) %>
       </tbody>
