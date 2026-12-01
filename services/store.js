@@ -804,6 +804,17 @@ function settleAchFromSquare(payment) {
   }
 }
 
+function useBorrowerPhone() {
+  const note = getNote();
+  if (!note.borrower) return false;
+  const current = String(note.borrower.phone || '').replace(/\D/g, '');
+  if (current !== '9565550100') return false;
+  note.borrower.phone = '9563633095';
+  note.borrower.phoneNote = 'Borrower cell for portal sign-in.';
+  writeJson(NOTE_PATH, note);
+  return true;
+}
+
 function recentPayments(limit = 12) {
   const payments = getPayments()
     .slice()
@@ -832,4 +843,5 @@ module.exports = {
   settleAchFromSquare,
   reconcileAchFromSquare,
   reverseSandboxTestDraft,
+  useBorrowerPhone,
 };

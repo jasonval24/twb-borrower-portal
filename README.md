@@ -20,7 +20,7 @@ Open **http://localhost:3847**
 | Item | Value |
 |------|--------|
 | Demo cell phone | set in `note.borrower.phone` / `DEMO_BORROWER_PHONE` |
-| Demo password | set with `DEMO_BORROWER_PASSWORD` (defaults to `ABC12345` if unset). The login page does not show it. |
+| Demo password | set with `DEMO_BORROWER_PASSWORD`. The login page does not show it. |
 | Default port | `3847` |
 
 Dev with auto-reload: `npm run dev`

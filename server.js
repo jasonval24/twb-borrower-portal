@@ -14,7 +14,7 @@ const { createAchRouter } = require('./routes/ach');
 const app = express();
 const PORT = Number(process.env.PORT) || 3847;
 
-const DEMO_PASSWORD = process.env.DEMO_BORROWER_PASSWORD || 'ABC12345';
+const DEMO_PASSWORD = process.env.DEMO_BORROWER_PASSWORD || '';
 
 function digitsOnly(value) {
   return String(value || '').replace(/\D/g, '');
@@ -131,10 +131,10 @@ app.post('/login', (req, res) => {
   const expectedPhone = borrowerPhone();
   const note = store.getNote();
 
-  if (!expectedPhone) {
+  if (!expectedPhone || !DEMO_PASSWORD) {
     return res.status(503).render('login', {
       title: 'Sign in',
-      error: 'Borrower cell phone is not set yet. Contact Texas Wealth Builders.',
+      error: 'Borrower sign-in is not ready yet. Contact Texas Wealth Builders.',
       phone: phoneRaw,
     });
   }
@@ -245,6 +245,9 @@ app.use((req, res) => {
 
 if (store.reverseSandboxTestDraft()) {
   console.log('Removed the December 1 sandbox bank draft from the note and restored September.');
+}
+if (store.useBorrowerPhone()) {
+  console.log('Borrower sign-in phone updated.');
 }
 
 app.listen(PORT, () => {
