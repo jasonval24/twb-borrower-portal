@@ -142,6 +142,20 @@
       "qboStatus": "local",
       "qboMessage": null,
       "qboTxnId": null
+    },
+    {
+      "paymentNumber": 113,
+      "date": "2026-10-02",
+      "dueDate": "2026-09-01",
+      "amount": 612.28,
+      "principal": 200.64,
+      "interest": 361.64,
+      "lateFees": 50,
+      "confirmationId": "MURILLO-PMT-0113",
+      "method": "Borrower payment",
+      "qboStatus": "local",
+      "qboMessage": null,
+      "qboTxnId": null
     }
   ]
 }
