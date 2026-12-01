@@ -51,15 +51,16 @@
       <% } else { %>
       <div class="alert alert-info">A bank draft for <%= fmtMoney(openAch.amount) %> is processing. It usually clears in 2 to 3 business days. The balance updates when it clears.</div>
       <% } %>
+      <%- include('pay-choices', { disabled: true }) %>
     <% } else if (!(amountDue.total > 0)) { %>
     <button class="btn btn-primary btn-block" disabled>Nothing due</button>
     <% } else if (!ach.ready) { %>
-    <p class="metric-value" style="font-size:1.25rem;margin-bottom:0.75rem;"><%= fmtMoney(amountDue.total) %></p>
+    <%- include('pay-choices', { disabled: true }) %>
     <div class="alert alert-info">Bank payments are not turned on yet. Texas Wealth Builders still has to connect the Square account for this portal.</div>
     <button class="btn btn-primary btn-block" type="button" disabled>Pay from bank account</button>
     <% } else { %>
-    <p class="metric-value" style="font-size:1.25rem;margin-bottom:0.75rem;"><%= fmtMoney(amountDue.total) %></p>
-    <form id="ach-form" class="stack" data-application-id="<%= ach.applicationId %>" data-location-id="<%= ach.locationId %>" data-amount="<%= ach.amount %>">
+    <form id="ach-form" class="stack" data-application-id="<%= ach.applicationId %>" data-location-id="<%= ach.locationId %>" data-amount="<%= paymentChoices.nextPayment.toFixed(2) %>" data-monthly="<%= paymentChoices.monthly.toFixed(2) %>" data-minimum="<%= paymentChoices.minimum.toFixed(2) %>" data-balance="<%= paymentChoices.balance.toFixed(2) %>" data-next="<%= paymentChoices.nextPayment.toFixed(2) %>">
+      <%- include('pay-choices', { disabled: false }) %>
       <div class="row-2">
         <label>
           First name on the account
@@ -70,7 +71,7 @@
           <input id="ach-family-name" name="familyName" type="text" autocomplete="family-name" required maxlength="40" />
         </label>
       </div>
-      <button id="ach-button" class="btn btn-primary btn-block" type="submit">Pay <%= fmtMoney(amountDue.total) %> from bank account</button>
+      <button id="ach-button" class="btn btn-primary btn-block" type="submit">Pay <%= fmtMoney(paymentChoices.nextPayment) %> from bank account</button>
       <p id="ach-status" class="hint" role="status"></p>
     </form>
     <p class="muted">Your bank account is drafted for this amount. The transfer usually clears in 2 to 3 business days, and the balance updates when it clears.</p>

@@ -8,6 +8,64 @@
   const button = document.getElementById('ach-button');
   const given = document.getElementById('ach-given-name');
   const family = document.getElementById('ach-family-name');
+  const custom = document.getElementById('pay-custom');
+  const monthly = Number(form.dataset.monthly);
+  const minimum = Number(form.dataset.minimum);
+  const balance = Number(form.dataset.balance);
+  const nextPayment = Number(form.dataset.next);
+
+  function money(value) {
+    return (Math.round(Number(value) * 100) / 100).toFixed(2);
+  }
+
+  function selectedChoice() {
+    const picked = form.querySelector('input[name="choice"]:checked');
+    return picked ? picked.value : 'monthly';
+  }
+
+  function selectedAmount() {
+    const choice = selectedChoice();
+    if (choice === 'balance') return money(balance);
+    if (choice === 'other') return custom && custom.value ? money(custom.value) : '';
+    return money(nextPayment);
+  }
+
+  function validateAmount() {
+    const choice = selectedChoice();
+    const amount = selectedAmount();
+    form.dataset.amount = amount;
+    if (choice !== 'other') return '';
+    const cents = Math.round(Number(amount) * 100);
+    const monthlyCents = Math.round(monthly * 100);
+    if (!amount || !monthlyCents || cents <= 0 || cents % monthlyCents !== 0) {
+      return 'Enter a multiple of $' + money(monthly) + '. Partial payments are not accepted.';
+    }
+    if (cents < Math.round(minimum * 100)) {
+      return 'The smallest payment is $' + money(minimum) + ', the monthly payment plus late fees.';
+    }
+    if (cents > Math.round(balance * 100)) {
+      return 'That amount is more than the current balance due.';
+    }
+    return '';
+  }
+
+  function refreshButton() {
+    const amount = selectedAmount();
+    if (button && amount) button.textContent = 'Pay $' + amount + ' from bank account';
+  }
+
+  form.addEventListener('change', function () {
+    refreshButton();
+    setStatus(selectedChoice() === 'other' ? validateAmount() : '');
+  });
+  if (custom) {
+    custom.addEventListener('input', function () {
+      const other = form.querySelector('input[value="other"]');
+      if (other) other.checked = true;
+      refreshButton();
+    });
+  }
+  refreshButton();
 
   function setStatus(message) {
     if (status) status.textContent = message || '';
@@ -53,6 +111,8 @@
             sourceId: tokenResult.token,
             accountHolderName: holder,
             amount: form.dataset.amount,
+            choice: selectedChoice(),
+            customAmount: custom ? custom.value : '',
           }),
         })
           .then(function (res) {
@@ -83,6 +143,12 @@
     event.preventDefault();
     setStatus('');
     if (!form.reportValidity()) return;
+    const amountError = validateAmount();
+    if (amountError) {
+      setStatus(amountError);
+      return;
+    }
+    form.dataset.amount = selectedAmount();
     if (!ach) {
       setStatus('Bank payment is still loading. Wait a moment and try again.');
       return;

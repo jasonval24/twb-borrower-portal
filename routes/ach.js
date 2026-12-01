@@ -15,6 +15,8 @@ function createAchRouter({ store, square, requireAuth }) {
     const sourceId = String((req.body && req.body.sourceId) || '').trim();
     const accountHolderName = String((req.body && req.body.accountHolderName) || '').trim().replace(/\s+/g, ' ');
     const quotedAmount = String((req.body && req.body.amount) || '');
+    const choice = String((req.body && req.body.choice) || '');
+    const customAmount = req.body && req.body.customAmount;
 
     if (!HOLDER_NAME.test(accountHolderName)) {
       return res.status(400).json({ error: 'Enter the first and last name on the bank account.' });
@@ -25,10 +27,14 @@ function createAchRouter({ store, square, requireAuth }) {
 
     const note = store.getNote();
     const due = store.computeAmountDue(note);
-    if (!(due.total > 0)) {
-      return res.status(400).json({ error: 'Nothing is due right now.' });
+    let selection;
+    try {
+      selection = store.selectPayment(due, choice, choice === 'other' ? customAmount : quotedAmount);
+    } catch (err) {
+      const status = err.code === 'NOTHING_DUE' ? 400 : 422;
+      return res.status(status).json({ error: err.message || 'Choose a payment amount.' });
     }
-    if (quotedAmount !== due.total.toFixed(2)) {
+    if (quotedAmount !== selection.amount.toFixed(2)) {
       return res.status(409).json({ error: 'The amount due changed. Refresh this page before paying.' });
     }
 
@@ -73,7 +79,7 @@ function createAchRouter({ store, square, requireAuth }) {
 
     let intent;
     try {
-      intent = store.createAchIntent({ note, due, accountHolderName });
+      intent = store.createAchIntent({ note, due, accountHolderName, selection });
     } catch (err) {
       const status = err.code === 'ACH_OPEN' ? 409 : 400;
       return res.status(status).json({ error: err.message || 'This payment cannot be started.' });
@@ -83,7 +89,7 @@ function createAchRouter({ store, square, requireAuth }) {
     try {
       created = await square.createAchPayment({
         sourceId,
-        amountDollars: due.total,
+        amountDollars: selection.amount,
         idempotencyKey: intent.idempotencyKey,
         referenceId: intent.id,
         note: square.encodeAchNote(intent),
@@ -136,11 +142,11 @@ function createAchRouter({ store, square, requireAuth }) {
     return res.json({
       ok: true,
       status: settled.status,
-      amount: due.total,
+      amount: selection.amount,
     });
   });
 
-  router.post('/webhooks/square', (req, res) => {
+  function receiveSquareWebhook(req, res) {
     const cfg = square.webhookConfig();
     const rawBody = req.rawBody || Buffer.alloc(0);
     const signature = req.get('x-square-hmacsha256-signature') || '';
@@ -173,7 +179,10 @@ function createAchRouter({ store, square, requireAuth }) {
       console.error('Square webhook settle failed', err.message);
       return res.status(500).json({ error: 'Could not record the bank draft.' });
     }
-  });
+  }
+
+  router.post('/webhooks/square', receiveSquareWebhook);
+  router.post('/webhooks/square/production', receiveSquareWebhook);
 
   return router;
 }

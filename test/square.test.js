@@ -105,6 +105,38 @@ test('a recorded payment with an unmoved note still needs the balance update', (
   assert.equal(square.planSettlementWrite({ paymentExists: false, noteAtSnapshot: false }), 'schedule-moved');
 });
 
+test('other amounts must be whole monthly payments and at least the monthly payment plus late fees', () => {
+  const store = require('../services/store');
+  const monthly = 562.28;
+  const months = ['2026-09', '2026-10', '2026-11', '2026-12'];
+  const allocations = months.map((month, index) => {
+    const lateFee = index < 3 ? 50 : 0;
+    return { month, lateFee, amount: monthly, total: monthly + lateFee };
+  });
+  const due = {
+    onTimePayment: monthly,
+    regularPayment: monthly,
+    lateFeeAmount: 50,
+    lateFees: 150,
+    total: 2399.12,
+    missedPayments: 4,
+    unpaidMonths: months,
+    openLateFeeMonthKeys: months.slice(0, 3),
+    paymentSplit: { allocations },
+  };
+  const choices = store.paymentChoices(due);
+  assert.equal(choices.monthly, 562.28);
+  assert.equal(choices.minimum, 712.28);
+  assert.equal(choices.nextPayment, 612.28);
+  assert.equal(choices.balance, 2399.12);
+  assert.equal(store.selectPayment(due, 'monthly').amount, 612.28);
+  assert.equal(store.selectPayment(due, 'balance').amount, 2399.12);
+  assert.equal(store.selectPayment(due, 'other', '1124.56').installments, 2);
+  assert.throws(() => store.selectPayment(due, 'other', '562.28'), /smallest payment/);
+  assert.throws(() => store.selectPayment(due, 'other', '600'), /multiple/);
+  assert.throws(() => store.selectPayment(due, 'other', '2811.40'), /more than the current balance/);
+});
+
 test('a bank draft updates the note only after Square says completed for the same amount', () => {
   const intent = { status: 'PENDING', amountCents: 61228 };
   const payment = {

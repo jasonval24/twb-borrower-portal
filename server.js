@@ -34,7 +34,8 @@ app.use(express.urlencoded({ extended: false }));
 app.use(
   express.json({
     verify: (req, _res, buf) => {
-      if (req.originalUrl.split('?')[0] === '/webhooks/square') {
+      const webhookPath = req.originalUrl.split('?')[0];
+      if (webhookPath === '/webhooks/square' || webhookPath === '/webhooks/square/production') {
         req.rawBody = Buffer.from(buf);
       }
     },
@@ -93,6 +94,7 @@ function renderPay(res, error, statusCode) {
     monthKey: store.monthKey(),
     error: error || null,
     openAch: store.getOpenAchIntent(note.noteId),
+    paymentChoices: store.paymentChoices(amountDue),
     ach: {
       ready: achConfig.ready,
       applicationId: achConfig.applicationId,
@@ -243,7 +245,7 @@ app.use((req, res) => {
 
 app.listen(PORT, () => {
   console.log(`TWB Borrower Portal listening on http://localhost:${PORT}`);
-  console.log(`Demo login: cell ${borrowerPhone() || '(unset)'} / ${DEMO_PASSWORD}`);
+  console.log(`Borrower login phone: ${borrowerPhone() || '(unset)'}`);
   const status = qbo.connectionStatus();
   if (!square.isConfigured()) {
     console.log('Square: not configured — bank pay stays off until the application id, location id, access token, webhook URL, and webhook signature key are set');

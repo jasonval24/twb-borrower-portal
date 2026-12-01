@@ -20,7 +20,7 @@ Open **http://localhost:3847**
 | Item | Value |
 |------|--------|
 | Demo cell phone | set in `note.borrower.phone` / `DEMO_BORROWER_PHONE` |
-| Demo password | `ABC12345` |
+| Demo password | set with `DEMO_BORROWER_PASSWORD` (defaults to `ABC12345` if unset). The login page does not show it. |
 | Default port | `3847` |
 
 Dev with auto-reload: `npm run dev`
@@ -41,7 +41,7 @@ Dev with auto-reload: `npm run dev`
 
 ## Sample note — Murillo
 
-- Borrower: Jorge & Daniella Murillo (login = cell phone + temp password `ABC12345`)
+- Borrower: Jorge & Daniella Murillo (login = cell phone + password). The sign-in page does not display the password.
 - Property: 405 Habanero, Donna, TX 78537 (Hidalgo County)
 - Note: **$59,590** · **9.68%** · payment **$562.28** · first payment **5/1/2017**
 - Data: `data/note.json`, `data/payments.json`, `data/amortization.json` (local; not from QBO)

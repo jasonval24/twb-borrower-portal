@@ -229,6 +229,18 @@ code {
   outline-offset: 1px;
   border-color: var(--accent);
 }
+.pay-choices { border: 0; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+.pay-choices legend { font-weight: 700; margin-bottom: 0.25rem; }
+.pay-choices .choice {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.7rem 0.8rem;
+}
+.pay-choices .choice span { display: flex; align-items: center; gap: 0.55rem; font-weight: 600; }
 .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
 @media (max-width: 520px) { .row-2 { grid-template-columns: 1fr; } }
 
