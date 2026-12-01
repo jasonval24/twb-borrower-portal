@@ -17,6 +17,6 @@ services:
       - key: SESSION_SECRET
         generateValue: true
       - key: DEMO_BORROWER_PASSWORD
-        value: ABC12345
+        sync: false
       - key: PAYPAL_ME_USERNAME
         value: jasongvalenzuela

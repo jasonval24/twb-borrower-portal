@@ -196,3 +196,19 @@ test('the December 1 sandbox draft is removed and September stays paid', () => {
   );
   assert.equal(child.status, 0, child.stderr || child.stdout);
 });
+
+test('the placeholder cell is replaced with the borrower cell and left alone after that', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twb-phone-'));
+  fs.copyFileSync(path.join(__dirname, '..', 'data', 'note.json'), path.join(dir, 'note.json'));
+  const note = JSON.parse(fs.readFileSync(path.join(dir, 'note.json'), 'utf8'));
+  note.borrower.phone = '9565550100';
+  fs.writeFileSync(path.join(dir, 'note.json'), JSON.stringify(note));
+  const script =
+    "const store=require('./services/store'); if(!store.useBorrowerPhone()) process.exit(2); const phone=store.getNote().borrower.phone; if(phone!=='9563633095') process.exit(3); if(store.useBorrowerPhone()) process.exit(4);";
+  const child = spawnSync(process.execPath, ['-e', script], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, TWB_DATA_DIR: dir },
+    encoding: 'utf8',
+  });
+  assert.equal(child.status, 0, child.stderr || child.stdout);
+});
