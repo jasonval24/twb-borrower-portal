@@ -679,7 +679,70 @@ async function reconcileAchFromSquare(noteId) {
   }
 }
 
+const SANDBOX_TEST_DRAFT_ID = 'u0nCHaWOsWihdptzAdiAvXboDXUZY';
+
+function sameMoney(left, right) {
+  return Math.round(Number(left) * 100) === Math.round(Number(right) * 100);
+}
+
+function sandboxTestDraft(note, payments) {
+  const draft = payments.find(
+    (payment) =>
+      payment.confirmationId === SANDBOX_TEST_DRAFT_ID || payment.squarePaymentId === SANDBOX_TEST_DRAFT_ID
+  );
+  if (!draft || !note || !note.state) return null;
+  const later = payments.some(
+    (payment) => payment !== draft && Number(payment.paymentNumber) >= Number(draft.paymentNumber)
+  );
+  if (
+    later ||
+    Number(draft.paymentNumber) !== 113 ||
+    !sameMoney(draft.amount, 2399.12) ||
+    !sameMoney(draft.principal, 812.33) ||
+    !sameMoney(note.state.currentPrincipalBalance, 44018.88)
+  ) {
+    return null;
+  }
+  return draft;
+}
+
+function reverseSandboxTestDraft() {
+  const payments = getPayments();
+  const note = getNote();
+  const draft = sandboxTestDraft(note, payments);
+  if (!draft) return false;
+
+  const seedPayments = readJson(path.join(SEED_DIR, 'payments.json')).payments || [];
+  const september = seedPayments.find((payment) => payment.confirmationId === 'MURILLO-PMT-0113');
+  const kept = payments.filter((payment) => payment !== draft);
+  if (september && !kept.some((payment) => payment.confirmationId === september.confirmationId)) {
+    kept.push(september);
+  }
+  writeJson(PAYMENTS_PATH, { payments: kept });
+
+  const seedNote = readJson(path.join(SEED_DIR, 'note.json'));
+  note.state = seedNote.state;
+  note.billing.paidInstallments = seedNote.billing.paidInstallments;
+  note.billing.notes = seedNote.billing.notes;
+  note.billing.qboInvoiceMap = seedNote.billing.qboInvoiceMap;
+  writeJson(NOTE_PATH, note);
+
+  const ach = readAch();
+  let changedIntent = false;
+  for (const intent of ach.intents) {
+    if (intent.squarePaymentId === SANDBOX_TEST_DRAFT_ID || intent.confirmationId === SANDBOX_TEST_DRAFT_ID) {
+      intent.status = 'REVERSED';
+      intent.failureMessage = 'Sandbox test draft removed from the note.';
+      intent.updatedAt = new Date().toISOString();
+      changedIntent = true;
+    }
+  }
+  if (changedIntent) writeAch(ach);
+  return true;
+}
+
 function settleAchFromSquare(payment) {
+  if (payment && payment.id === SANDBOX_TEST_DRAFT_ID) return { status: 'ignored' };
   let data = readAch();
   let intent = findAchIntent(data, payment);
   if (!intent) {
@@ -768,4 +831,5 @@ module.exports = {
   updateAchIntent,
   settleAchFromSquare,
   reconcileAchFromSquare,
+  reverseSandboxTestDraft,
 };

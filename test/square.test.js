@@ -3,6 +3,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
 const square = require('../services/square');
 
 test('toCents rounds note amounts to cents and rejects a zero or oversized draft', () => {
@@ -156,4 +160,39 @@ test('a bank draft updates the note only after Square says completed for the sam
     { action: 'hold', reason: 'amount' }
   );
   assert.deepEqual(square.decideSettlement({ ...intent, status: 'COMPLETED' }, payment), { action: 'noop' });
+});
+
+test('the December 1 sandbox draft is removed and September stays paid', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twb-note-'));
+  for (const file of ['note.json', 'payments.json', 'amortization.json']) {
+    fs.copyFileSync(path.join(__dirname, '..', 'data', file), path.join(dir, file));
+  }
+  const note = JSON.parse(fs.readFileSync(path.join(dir, 'note.json'), 'utf8'));
+  note.state.currentPrincipalBalance = 44018.88;
+  note.state.nextPaymentNumber = 117;
+  note.billing.paidInstallments = 11;
+  fs.writeFileSync(path.join(dir, 'note.json'), JSON.stringify(note));
+  const payments = JSON.parse(fs.readFileSync(path.join(dir, 'payments.json'), 'utf8'));
+  payments.payments = payments.payments.filter((payment) => payment.confirmationId !== 'MURILLO-PMT-0113');
+  payments.payments.push({
+    paymentNumber: 113,
+    date: '2026-12-01',
+    amount: 2399.12,
+    principal: 812.33,
+    interest: 1436.79,
+    confirmationId: 'u0nCHaWOsWihdptzAdiAvXboDXUZY',
+    squarePaymentId: 'u0nCHaWOsWihdptzAdiAvXboDXUZY',
+    method: 'ACH bank transfer',
+  });
+  fs.writeFileSync(path.join(dir, 'payments.json'), JSON.stringify(payments));
+
+  const child = spawnSync(
+    process.execPath,
+    [
+      '-e',
+      "const store=require('./services/store'); if(!store.reverseSandboxTestDraft()) process.exit(2); const note=store.getNote(); const ids=store.getPayments().map(p=>p.confirmationId); if(note.state.currentPrincipalBalance!==44630.57||note.state.nextPaymentNumber!==114) process.exit(3); if(ids.includes('u0nCHaWOsWihdptzAdiAvXboDXUZY')||!ids.includes('MURILLO-PMT-0113')) process.exit(4);",
+    ],
+    { cwd: path.join(__dirname, '..'), env: { ...process.env, TWB_DATA_DIR: dir }, encoding: 'utf8' }
+  );
+  assert.equal(child.status, 0, child.stderr || child.stdout);
 });

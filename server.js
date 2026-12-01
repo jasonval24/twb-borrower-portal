@@ -243,6 +243,10 @@ app.use((req, res) => {
   });
 });
 
+if (store.reverseSandboxTestDraft()) {
+  console.log('Removed the December 1 sandbox bank draft from the note and restored September.');
+}
+
 app.listen(PORT, () => {
   console.log(`TWB Borrower Portal listening on http://localhost:${PORT}`);
   console.log(`Borrower login phone: ${borrowerPhone() || '(unset)'}`);
