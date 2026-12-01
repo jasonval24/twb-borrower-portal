@@ -1,14 +1,33 @@
 'use strict';
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const square = require('./square');
 
-const DATA = path.join(__dirname, '..', 'data');
+const SEED_DIR = path.join(__dirname, '..', 'data');
+const DATA = process.env.TWB_DATA_DIR ? path.resolve(process.env.TWB_DATA_DIR) : SEED_DIR;
 const NOTE_PATH = path.join(DATA, 'note.json');
 const PAYMENTS_PATH = path.join(DATA, 'payments.json');
 const AMORT_PATH = path.join(DATA, 'amortization.json');
+const ACH_PATH = path.join(DATA, 'ach-intents.json');
+const OPEN_ACH_STATUSES = new Set(['submitting', 'PENDING', 'unknown', 'COMPLETED_UNAPPLIED']);
+
+function ensureDataFile(file) {
+  if (fs.existsSync(file)) return;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const seed = path.join(SEED_DIR, path.basename(file));
+  if (fs.existsSync(seed)) {
+    fs.copyFileSync(seed, file);
+    return;
+  }
+  if (path.basename(file) === 'ach-intents.json') {
+    fs.writeFileSync(file, JSON.stringify({ intents: [] }, null, 2) + '\n', 'utf8');
+  }
+}
 
 function readJson(file) {
+  ensureDataFile(file);
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
@@ -346,6 +365,306 @@ function getPaymentByConfirmation(confirmationId) {
   return getPayments().find((p) => p.confirmationId === confirmationId) || null;
 }
 
+function chicagoDate(d = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(d);
+}
+
+function readAch() {
+  try {
+    const data = readJson(ACH_PATH);
+    if (!data || !Array.isArray(data.intents)) return { intents: [] };
+    return data;
+  } catch (err) {
+    if (err.code === 'ENOENT') return { intents: [] };
+    throw err;
+  }
+}
+
+function writeAch(data) {
+  writeJson(ACH_PATH, data);
+}
+
+function buildDueSnapshot(note, due) {
+  const nextNum = note.state.nextPaymentNumber;
+  const catchUp = Math.max(1, due.missedPayments || 1);
+  let principal = 0;
+  let interest = 0;
+  let lastRow = null;
+  let covered = 0;
+  for (let i = 0; i < catchUp; i += 1) {
+    const row = findAmortRow(nextNum + i);
+    if (!row) break;
+    principal = money(principal + row.principal);
+    interest = money(interest + row.interest);
+    lastRow = row;
+    covered += 1;
+  }
+  return {
+    nextPaymentNumber: nextNum,
+    catchUp: covered,
+    principal,
+    interest,
+    lateFees: money(due.lateFees || 0),
+    amount: money(due.total),
+    unpaidMonths: (due.unpaidMonths || []).slice(),
+    lastBalance: lastRow ? money(lastRow.balance) : money(note.state.currentPrincipalBalance),
+    paymentSplit: due.paymentSplit || null,
+    dueDate: (due.unpaidMonths && due.unpaidMonths[0]) || (lastRow && lastRow.dueDate) || null,
+  };
+}
+
+function getOpenAchIntent(noteId) {
+  const intents = readAch().intents.filter((intent) => !noteId || intent.noteId === noteId);
+  return (
+    intents
+      .filter((intent) => OPEN_ACH_STATUSES.has(intent.status))
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0] || null
+  );
+}
+
+function updateAchIntent(id, patch) {
+  const data = readAch();
+  const intent = data.intents.find((item) => item.id === id);
+  if (!intent) return null;
+  Object.assign(intent, patch, { updatedAt: new Date().toISOString() });
+  writeAch(data);
+  return intent;
+}
+
+function createAchIntent({ note, due, accountHolderName }) {
+  const snapshot = buildDueSnapshot(note, due);
+  if (!snapshot.catchUp || !(snapshot.amount > 0)) {
+    const err = new Error('Nothing is due right now.');
+    err.code = 'NOTHING_DUE';
+    throw err;
+  }
+  if (getOpenAchIntent(note.noteId)) {
+    const err = new Error('A bank draft is already processing.');
+    err.code = 'ACH_OPEN';
+    throw err;
+  }
+  const intent = {
+    id: crypto.randomUUID(),
+    noteId: note.noteId,
+    idempotencyKey: crypto.randomUUID(),
+    accountHolderName,
+    status: 'submitting',
+    squarePaymentId: null,
+    squareStatus: null,
+    amount: snapshot.amount,
+    amountCents: square.toCents(snapshot.amount),
+    snapshot,
+    confirmationId: null,
+    failureMessage: null,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  const data = readAch();
+  data.intents.push(intent);
+  writeAch(data);
+  return intent;
+}
+
+function advanceNote(note, snapshot, payDate) {
+  if (note.billing) {
+    note.billing.paidInstallments = Number(note.billing.paidInstallments || 0) + snapshot.catchUp;
+  }
+
+  const year = Number(payDate.slice(0, 4));
+  let ytd = note.state.ytdInterestPaid || 0;
+  if (note.state.ytdYear !== year) ytd = 0;
+  ytd = money(ytd + snapshot.interest);
+
+  const following = findAmortRow((snapshot.nextPaymentNumber || 0) + snapshot.catchUp);
+  note.state.currentPrincipalBalance = snapshot.lastBalance;
+  note.state.lastPaymentNumber = (snapshot.nextPaymentNumber || 0) + snapshot.catchUp - 1;
+  note.state.ytdInterestPaid = ytd;
+  note.state.ytdYear = year;
+
+  if (following) {
+    note.state.nextPaymentNumber = following.paymentNumber;
+    note.state.nextPaymentDueDate = following.dueDate;
+    note.state.nextPaymentAmount = following.payment;
+    note.state.nextPrincipal = following.principal;
+    note.state.nextInterest = following.interest;
+  } else {
+    note.state.nextPaymentNumber = null;
+    note.state.nextPaymentDueDate = null;
+    note.state.nextPaymentAmount = 0;
+    note.state.nextPrincipal = 0;
+    note.state.nextInterest = 0;
+  }
+  return note;
+}
+
+function applySettledPayment(intent, squarePaymentId) {
+  const confirmationId = squarePaymentId;
+  const snapshot = intent.snapshot;
+  if (!snapshot) {
+    const err = new Error('This bank draft has no note snapshot.');
+    err.code = 'SCHEDULE_MOVED';
+    throw err;
+  }
+  const existing = getPaymentByConfirmation(confirmationId);
+  const note = getNote();
+  const noteAtSnapshot = note.state.nextPaymentNumber === snapshot.nextPaymentNumber;
+  const plan = square.planSettlementWrite({ paymentExists: Boolean(existing), noteAtSnapshot });
+
+  if (plan === 'already-applied') {
+    const err = new Error('This bank draft is already on the note.');
+    err.code = 'ALREADY_APPLIED';
+    throw err;
+  }
+  if (plan === 'schedule-moved') {
+    const err = new Error('The note changed before this bank draft cleared.');
+    err.code = 'SCHEDULE_MOVED';
+    throw err;
+  }
+
+  const payDate = (existing && existing.date) || chicagoDate();
+  if (plan === 'finish-note') {
+    advanceNote(note, snapshot, payDate);
+    writeJson(NOTE_PATH, note);
+    return { payment: existing, note };
+  }
+
+  const payments = getPayments();
+  const payment = {
+    paymentNumber: snapshot.nextPaymentNumber,
+    paymentNumbersCovered: snapshot.catchUp,
+    date: payDate,
+    dueDate: snapshot.dueDate,
+    amount: snapshot.amount,
+    principal: snapshot.principal,
+    interest: snapshot.interest,
+    lateFees: snapshot.lateFees,
+    missedPayments: snapshot.catchUp,
+    qboAllocation: snapshot.paymentSplit,
+    confirmationId,
+    method: 'ACH bank transfer',
+    cardBrand: null,
+    cardLast4: null,
+    squarePaymentId,
+    achIntentId: intent.id,
+    postedAt: new Date().toISOString(),
+    qboStatus: 'pending',
+    qboMessage: 'Recorded when Square marked the bank draft complete. Not posted to QuickBooks from the portal.',
+    qboTxnId: null,
+  };
+  payments.push(payment);
+  writeJson(PAYMENTS_PATH, { payments });
+  advanceNote(note, snapshot, payDate);
+  writeJson(NOTE_PATH, note);
+  return { payment, note };
+}
+
+function findAchIntent(data, payment) {
+  return data.intents.find(
+    (item) =>
+      (payment.id && item.squarePaymentId === payment.id) ||
+      (payment.reference_id && item.id === payment.reference_id)
+  );
+}
+
+function restoreAchIntent(payment) {
+  const decoded = square.decodeAchNote(payment);
+  if (!decoded) return null;
+  const data = readAch();
+  const existing = findAchIntent(data, payment) || data.intents.find((item) => item.id === decoded.id);
+  if (existing) return existing;
+  const intent = {
+    id: decoded.id,
+    noteId: decoded.noteId,
+    idempotencyKey: null,
+    accountHolderName: null,
+    status: 'PENDING',
+    squarePaymentId: payment.id || null,
+    squareStatus: payment.status || null,
+    amount: decoded.amount,
+    amountCents: decoded.amountCents,
+    snapshot: decoded.snapshot,
+    confirmationId: null,
+    failureMessage: null,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  data.intents.push(intent);
+  writeAch(data);
+  return intent;
+}
+
+async function reconcileAchFromSquare(noteId) {
+  if (!square.isConfigured()) return;
+  const recent = await square.listRecentPayments();
+  for (const payment of recent) {
+    const decoded = square.decodeAchNote(payment);
+    if (!decoded || (noteId && decoded.noteId !== noteId)) continue;
+    settleAchFromSquare(payment);
+  }
+}
+
+function settleAchFromSquare(payment) {
+  let data = readAch();
+  let intent = findAchIntent(data, payment);
+  if (!intent) {
+    restoreAchIntent(payment);
+    data = readAch();
+    intent = findAchIntent(data, payment);
+  }
+  if (!intent) return { status: 'ignored' };
+
+  const decision = square.decideSettlement(intent, payment);
+  if (decision.action === 'noop' || decision.action === 'ignore') {
+    return { status: decision.action };
+  }
+
+  intent.squarePaymentId = payment.id || intent.squarePaymentId;
+  intent.squareStatus = payment.status || intent.squareStatus;
+  intent.updatedAt = new Date().toISOString();
+
+  if (decision.action === 'pending') {
+    intent.status = 'PENDING';
+    writeAch(data);
+    return { status: 'pending' };
+  }
+  if (decision.action === 'fail') {
+    intent.status = String(payment.status || 'FAILED').toUpperCase();
+    intent.failureMessage = 'The bank did not complete this draft.';
+    writeAch(data);
+    return { status: 'failed' };
+  }
+  if (decision.action === 'hold') {
+    intent.status = 'COMPLETED_UNAPPLIED';
+    intent.failureMessage = 'Square reported a different amount than this draft.';
+    writeAch(data);
+    return { status: 'held' };
+  }
+
+  try {
+    const result = applySettledPayment(intent, payment.id);
+    intent.status = 'COMPLETED';
+    intent.squareStatus = 'COMPLETED';
+    intent.confirmationId = result.payment.confirmationId;
+    intent.failureMessage = null;
+    writeAch(data);
+    return { status: 'applied', confirmationId: result.payment.confirmationId };
+  } catch (err) {
+    if (err.code === 'ALREADY_APPLIED') {
+      intent.status = 'COMPLETED';
+      intent.failureMessage = null;
+      writeAch(data);
+      return { status: 'applied' };
+    }
+    if (err.code === 'SCHEDULE_MOVED') {
+      intent.status = 'COMPLETED_UNAPPLIED';
+      intent.failureMessage = err.message;
+      writeAch(data);
+      return { status: 'held' };
+    }
+    throw err;
+  }
+}
+
 function recentPayments(limit = 12) {
   const payments = getPayments()
     .slice()
@@ -366,4 +685,9 @@ module.exports = {
   money,
   computeAmountDue,
   buildPaymentSplit,
+  getOpenAchIntent,
+  createAchIntent,
+  updateAchIntent,
+  settleAchFromSquare,
+  reconcileAchFromSquare,
 };

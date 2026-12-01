@@ -7,7 +7,9 @@ const express = require('express');
 const session = require('express-session');
 const store = require('./services/store');
 const qbo = require('./services/qbo');
+const square = require('./services/square');
 const { createOAuthRouter } = require('./routes/oauth');
+const { createAchRouter } = require('./routes/ach');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3847;
@@ -25,27 +27,19 @@ function borrowerPhone() {
   return fromNote || fromEnv;
 }
 
-function buildPaypalMeUrl(amount) {
-  const raw = String(process.env.PAYPAL_ME_URL || process.env.PAYPAL_ME_USERNAME || '').trim();
-  if (!raw) return null;
-  let base;
-  if (/^https?:\/\//i.test(raw)) {
-    base = raw.replace(/\/$/, '');
-  } else {
-    const user = raw.replace(/^@/, '').replace(/^paypal\.me\//i, '');
-    base = 'https://www.paypal.me/' + encodeURIComponent(user);
-  }
-  const n = Number(amount);
-  if (!Number.isFinite(n) || n <= 0) return base;
-  return base + '/' + n.toFixed(2);
-}
-
-
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
 
 app.use(express.urlencoded({ extended: false }));
-app.use(express.json());
+app.use(
+  express.json({
+    verify: (req, _res, buf) => {
+      if (req.originalUrl.split('?')[0] === '/webhooks/square') {
+        req.rawBody = Buffer.from(buf);
+      }
+    },
+  })
+);
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(
   session({
@@ -65,6 +59,7 @@ app.use((req, res, next) => {
   res.locals.demo = true;
   res.locals.user = req.session.user || null;
   res.locals.qboReady = qbo.isConfigured();
+  res.locals.squareReady = square.isConfigured();
   res.locals.fmtMoney = (n) =>
     Number(n || 0).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
   res.locals.fmtDate = (iso) => {
@@ -77,9 +72,37 @@ app.use((req, res, next) => {
 
 function requireAuth(req, res, next) {
   if (!req.session.user) {
+    if (req.path.startsWith('/api/')) {
+      return res.status(401).json({ error: 'Sign in again to pay.' });
+    }
     return res.redirect('/login?next=' + encodeURIComponent(req.originalUrl));
   }
   next();
+}
+
+function renderPay(res, error, statusCode) {
+  const note = store.getNote();
+  const amountDue = store.computeAmountDue(note);
+  const achConfig = square.publicConfig();
+  const body = {
+    title: 'Make a payment',
+    note,
+    amountDue,
+    payments: store.recentPayments(12),
+    paidThisMonth: store.hasPaidThisMonth(store.getPayments()),
+    monthKey: store.monthKey(),
+    error: error || null,
+    openAch: store.getOpenAchIntent(note.noteId),
+    ach: {
+      ready: achConfig.ready,
+      applicationId: achConfig.applicationId,
+      locationId: achConfig.locationId,
+      webSdkUrl: achConfig.webSdkUrl,
+      amount: amountDue.total.toFixed(2),
+    },
+  };
+  if (statusCode) return res.status(statusCode).render('pay', body);
+  return res.render('pay', body);
 }
 
 app.use(createOAuthRouter({ requireAuth }));
@@ -150,6 +173,7 @@ app.get('/dashboard', requireAuth, (req, res) => {
     paidThisMonth,
     amountDue,
     monthKey: store.monthKey(),
+    openAch: store.getOpenAchIntent(note.noteId),
   });
 });
 
@@ -164,115 +188,16 @@ app.get('/amortization', requireAuth, (req, res) => {
   });
 });
 
-app.get('/pay', requireAuth, (req, res) => {
-  const note = store.getNote();
-  const amountDue = store.computeAmountDue(note);
-  const paidThisMonth = store.hasPaidThisMonth(store.getPayments());
-  res.render('pay', {
-    title: 'Make a payment',
-    note,
-    amountDue,
-    payments: store.recentPayments(12),
-    paidThisMonth,
-    monthKey: store.monthKey(),
-    error: null,
-    qboStatus: qbo.connectionStatus(),
-    paypalMeUrl: buildPaypalMeUrl(amountDue.total),
-  });
-});
-
-app.post('/pay', requireAuth, async (req, res) => {
-  const note = store.getNote();
-  const amountDue = store.computeAmountDue(note);
-  const paidThisMonth = store.hasPaidThisMonth(store.getPayments());
-
-  if (amountDue.total <= 0) {
-    return res.status(400).render('pay', {
-      title: 'Make a payment',
-      note,
-      amountDue,
-      paidThisMonth,
-      monthKey: store.monthKey(),
-      error: 'Nothing is due right now.',
-      payments: store.recentPayments(12),
-      qboStatus: qbo.connectionStatus(),
-    });
-  }
-
-  if (!note.state.nextPaymentNumber && amountDue.missedPayments === 0) {
-    return res.status(400).render('pay', {
-      title: 'Make a payment',
-      note,
-      amountDue,
-      paidThisMonth: false,
-      monthKey: store.monthKey(),
-      error: 'This note has no remaining scheduled payments.',
-      payments: store.recentPayments(12),
-      qboStatus: qbo.connectionStatus(),
-      paypalMeUrl: buildPaypalMeUrl(amountDue.total),
-    });
-  }
-
-  const cardBrand = String(req.body.cardBrand || 'Visa').trim() || 'Visa';
-  const cardLast4 = String(req.body.cardLast4 || '').replace(/\D/g, '').slice(-4);
-  const cardName = String(req.body.cardName || '').trim();
-  const cardExp = String(req.body.cardExp || '').trim();
-
-  if (!cardLast4 || cardLast4.length !== 4 || !cardName || !cardExp) {
-    return res.status(400).render('pay', {
-      title: 'Make a payment',
-      note,
-      amountDue,
-      paidThisMonth: false,
-      monthKey: store.monthKey(),
-      error: 'Enter cardholder name, expiration, and last 4 digits (demo tokenization).',
-      payments: store.recentPayments(12),
-      qboStatus: qbo.connectionStatus(),
-    });
-  }
-
-  const confirmationId = `DEMO-${Date.now().toString(36).toUpperCase()}-${Math.floor(
-    Math.random() * 900 + 100
-  )}`;
-
-  let result;
+app.get('/pay', requireAuth, async (req, res) => {
   try {
-    result = store.applyPayment({
-      confirmationId,
-      cardBrand,
-      cardLast4,
-      method: `${cardBrand} ****${cardLast4}`,
-      amount: amountDue.total,
-    });
+    await store.reconcileAchFromSquare(store.getNote().noteId);
   } catch (err) {
-    const n = store.getNote();
-    return res.status(500).render('pay', {
-      title: 'Make a payment',
-      note: n,
-      amountDue: store.computeAmountDue(n),
-      paidThisMonth: store.hasPaidThisMonth(store.getPayments()),
-      monthKey: store.monthKey(),
-      error: err.message,
-      payments: store.recentPayments(12),
-      qboStatus: qbo.connectionStatus(),
-      paypalMeUrl: buildPaypalMeUrl(amountDue.total),
-    });
+    console.error('Square ACH reconcile failed', err.code || err.message);
   }
-
-  if (result.alreadyPaid) {
-    return res.redirect('/pay');
-  }
-
-  // Post P/I-coded Journal Entry to QBO when configured; otherwise Pending QuickBooks sync
-  const qboResult = await qbo.postPayment(result.payment, result.note);
-  store.updatePaymentQbo(confirmationId, {
-    qboStatus: qboResult.status,
-    qboMessage: qboResult.message,
-    qboTxnId: qboResult.txnId || null,
-  });
-
-  return res.redirect(`/receipt/${encodeURIComponent(confirmationId)}`);
+  renderPay(res);
 });
+
+app.use(createAchRouter({ store, square, requireAuth }));
 
 app.get('/receipt/:id', requireAuth, (req, res) => {
   const payment = store.getPaymentByConfirmation(req.params.id);
@@ -297,6 +222,8 @@ app.get('/health', (_req, res) => {
     service: 'twb-borrower-portal',
     noteId: store.getNote().noteId,
     qboConfigured: status.readyToPost,
+    squareConfigured: square.isConfigured(),
+    squareEnvironment: square.publicConfig().environment,
     qbo: {
       environment: status.environment,
       oauthAppReady: status.oauthAppReady,
@@ -318,14 +245,16 @@ app.listen(PORT, () => {
   console.log(`TWB Borrower Portal listening on http://localhost:${PORT}`);
   console.log(`Demo login: cell ${borrowerPhone() || '(unset)'} / ${DEMO_PASSWORD}`);
   const status = qbo.connectionStatus();
+  if (!square.isConfigured()) {
+    console.log('Square: not configured — bank pay stays off until the application id, location id, access token, webhook URL, and webhook signature key are set');
+  } else {
+    console.log(`Square: ACH ready (${square.publicConfig().environment})`);
+  }
   if (!status.readyToPost) {
     console.log(
-      `QBO: not ready — payments will show "Pending QuickBooks sync" (missing: ${
+      `QBO: not ready — settled bank drafts stay "Pending QuickBooks sync" (missing: ${
         status.missing.join(', ') || 'none'
       })`
     );
-    console.log(`QBO: configure via .env / data/qbo-tokens.json (no borrower UI)`);
-  } else {
-    console.log('QBO: ready — Pay will post Journal Entry with P/I split');
   }
 });
