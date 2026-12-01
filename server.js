@@ -10,6 +10,7 @@ const qbo = require('./services/qbo');
 const square = require('./services/square');
 const { createOAuthRouter } = require('./routes/oauth');
 const { createAchRouter } = require('./routes/ach');
+const { statementPdf } = require('./services/statement-pdf');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3847;
@@ -200,6 +201,36 @@ app.get('/pay', requireAuth, async (req, res) => {
 });
 
 app.use(createAchRouter({ store, square, requireAuth }));
+
+function statementContext() {
+  const note = store.getNote();
+  return {
+    note,
+    amountDue: store.computeAmountDue(note),
+    payments: store.recentPayments(12),
+    statementDate: new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Chicago',
+      month: 'long',
+      day: 'numeric',
+      year: 'numeric',
+    }).format(new Date()),
+  };
+}
+
+app.get('/statement.pdf', requireAuth, (req, res) => {
+  const ctx = statementContext();
+  const pdf = statementPdf(ctx);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', 'attachment; filename="borrower-statement.pdf"');
+  res.send(pdf);
+});
+
+app.get('/statement', requireAuth, (req, res) => {
+  res.render('statement', {
+    title: 'Statement',
+    ...statementContext(),
+  });
+});
 
 app.get('/receipt/:id', requireAuth, (req, res) => {
   const payment = store.getPaymentByConfirmation(req.params.id);
