@@ -10,6 +10,7 @@
   const family = document.getElementById('ach-family-name');
   const custom = document.getElementById('pay-custom');
   const monthly = Number(form.dataset.monthly);
+  const lateFees = Number(form.dataset.lateFees || 0);
   const minimum = Number(form.dataset.minimum);
   const balance = Number(form.dataset.balance);
   const nextPayment = Number(form.dataset.next);
@@ -37,14 +38,21 @@
     if (choice !== 'other') return '';
     const cents = Math.round(Number(amount) * 100);
     const monthlyCents = Math.round(monthly * 100);
-    if (!amount || !monthlyCents || cents <= 0 || cents % monthlyCents !== 0) {
-      return 'Enter a multiple of $' + money(monthly) + '. Partial payments are not accepted.';
+    const lateCents = Math.round(lateFees * 100);
+    const baseCents = cents - lateCents;
+    if (!amount || cents <= 0) {
+      return 'Enter a payment amount.';
+    }
+    if (cents > Math.round(balance * 100)) {
+      return 'That amount is more than the current balance due.';
     }
     if (cents < Math.round(minimum * 100)) {
       return 'The smallest payment is $' + money(minimum) + ', the monthly payment plus late fees.';
     }
-    if (cents > Math.round(balance * 100)) {
-      return 'That amount is more than the current balance due.';
+    if (!monthlyCents || baseCents <= 0 || baseCents % monthlyCents !== 0) {
+      return lateCents > 0
+        ? 'Enter one or more payments of $' + money(monthly) + ' plus the $' + money(lateFees) + ' late fees.'
+        : 'Enter a multiple of $' + money(monthly) + '. Partial payments are not accepted.';
     }
     return '';
   }

@@ -306,6 +306,9 @@ if (store.reverseSandboxTestDraft()) {
 if (store.useBorrowerPhone()) {
   console.log('Borrower sign-in phone updated.');
 }
+if (store.usePromissoryPaymentTerms()) {
+  console.log('Base payment is $562.28. A $50 late fee applies more than 3 days after the due date.');
+}
 
 app.listen(PORT, () => {
   console.log(`TWB Borrower Portal listening on http://localhost:${PORT}`);

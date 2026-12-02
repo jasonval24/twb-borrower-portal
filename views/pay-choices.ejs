@@ -24,5 +24,5 @@
     Amount
     <input id="pay-custom" name="customAmount" type="number" inputmode="decimal" min="<%= paymentChoices.minimum.toFixed(2) %>" max="<%= paymentChoices.balance.toFixed(2) %>" step="<%= paymentChoices.monthly.toFixed(2) %>" placeholder="<%= paymentChoices.minimum.toFixed(2) %>" <%= disabled ? 'disabled' : '' %> />
   </label>
-  <p class="hint">Other amount must be a multiple of <%= fmtMoney(paymentChoices.monthly) %>. The smallest payment is <%= fmtMoney(paymentChoices.minimum) %><% if (paymentChoices.lateFees > 0) { %>, the monthly payment plus <%= fmtMoney(paymentChoices.lateFees) %> in late fees<% } %>.</p>
+  <p class="hint">Other amount is one or more payments of <%= fmtMoney(paymentChoices.monthly) %><% if (paymentChoices.lateFees > 0) { %>, plus <%= fmtMoney(paymentChoices.lateFees) %> in late fees<% } %>. The smallest payment is <%= fmtMoney(paymentChoices.minimum) %>.</p>
 </fieldset>
