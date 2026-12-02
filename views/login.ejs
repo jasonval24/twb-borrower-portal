@@ -7,8 +7,8 @@
     <% if (error) { %><div class="alert alert-error"><%= error %></div><% } %>
     <form method="post" action="/login" class="stack">
       <label>
-        Cell phone number
-        <input type="tel" name="phone" value="<%= phone || '' %>" required autocomplete="tel" inputmode="tel" placeholder="(956) 363-3095" />
+        Cell phone or admin ID
+        <input type="text" name="phone" value="<%= phone || '' %>" required autocomplete="username" placeholder="(956) 363-3095" />
       </label>
       <label>
         Password
