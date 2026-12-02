@@ -1,11 +1,11 @@
 <%- include('layout-start') %>
 <div class="page-head">
   <div>
-    <p class="eyebrow">Secure payment</p>
+    <p class="eyebrow">Bank payment</p>
     <h1>Make a payment</h1>
-    <p class="muted">Pay your current balance due with PayPal.</p>
+    <p class="muted">Pay the amount due from a US bank account. This page does not take cards.</p>
   </div>
-  <span class="badge">PAYPAL.ME</span>
+  <span class="badge">ACH</span>
 </div>
 
 <% if (error) { %><div class="alert alert-error"><%= error %></div><% } %>
@@ -42,20 +42,47 @@
   </article>
 
   <article class="card">
-    <h2>Pay with PayPal</h2>
-    <p class="hint">Opens your PayPal.Me link so the borrower can pay the amount due. No business app or sandbox setup.</p>
-    <% if (amountDue.total <= 0) { %>
+    <h2>Pay from your bank</h2>
+    <% if (openAch) { %>
+      <% if (openAch.status === 'COMPLETED_UNAPPLIED') { %>
+      <div class="alert alert-error">The bank draft for <%= fmtMoney(openAch.amount) %> cleared, and it still needs to be matched to this note. Contact Texas Wealth Builders before paying again.</div>
+      <% } else if (openAch.status === 'unknown') { %>
+      <div class="alert alert-info">A bank draft for <%= fmtMoney(openAch.amount) %> was sent and this page did not get a confirmation. Do not pay again. Contact Texas Wealth Builders.</div>
+      <% } else { %>
+      <div class="alert alert-info">A bank draft for <%= fmtMoney(openAch.amount) %> is processing. It usually clears in 2 to 3 business days. The balance updates when it clears.</div>
+      <% } %>
+      <%- include('pay-choices', { disabled: true }) %>
+    <% } else if (!(amountDue.total > 0)) { %>
     <button class="btn btn-primary btn-block" disabled>Nothing due</button>
-    <% } else if (!paypalMeUrl) { %>
-    <div class="alert alert-info">PayPal.Me link is not set yet.</div>
-    <button class="btn btn-primary btn-block" disabled>Pay Now</button>
+    <% } else if (!ach.ready) { %>
+    <%- include('pay-choices', { disabled: true }) %>
+    <div class="alert alert-info">Bank payments are not turned on yet. Texas Wealth Builders still has to connect the Square account for this portal.</div>
+    <button class="btn btn-primary btn-block" type="button" disabled>Pay from bank account</button>
     <% } else { %>
-    <p class="metric-value" style="font-size:1.25rem;margin-bottom:0.75rem;"><%= fmtMoney(amountDue.total) %></p>
-    <a class="btn btn-primary btn-block" href="<%= paypalMeUrl %>" target="_blank" rel="noopener noreferrer">Pay Now</a>
-    <p class="muted" style="margin-top:0.75rem;">You’ll finish on PayPal. After you pay, keep your receipt — Texas Wealth Builders will match it to your note.</p>
+    <form id="ach-form" class="stack" data-application-id="<%= ach.applicationId %>" data-location-id="<%= ach.locationId %>" data-amount="<%= paymentChoices.nextPayment.toFixed(2) %>" data-monthly="<%= paymentChoices.monthly.toFixed(2) %>" data-minimum="<%= paymentChoices.minimum.toFixed(2) %>" data-balance="<%= paymentChoices.balance.toFixed(2) %>" data-next="<%= paymentChoices.nextPayment.toFixed(2) %>">
+      <%- include('pay-choices', { disabled: false }) %>
+      <div class="row-2">
+        <label>
+          First name on the account
+          <input id="ach-given-name" name="givenName" type="text" autocomplete="given-name" required maxlength="40" />
+        </label>
+        <label>
+          Last name on the account
+          <input id="ach-family-name" name="familyName" type="text" autocomplete="family-name" required maxlength="40" />
+        </label>
+      </div>
+      <button id="ach-button" class="btn btn-primary btn-block" type="submit">Pay <%= fmtMoney(paymentChoices.nextPayment) %> from bank account</button>
+      <p id="ach-status" class="hint" role="status"></p>
+    </form>
+    <p class="muted">Your bank account is drafted for this amount. The transfer usually clears in 2 to 3 business days, and the balance updates when it clears.</p>
+    <noscript><p class="hint">Turn on JavaScript to connect a bank account.</p></noscript>
     <% } %>
   </article>
 </div>
+<% if (ach.ready && !openAch && amountDue.total > 0) { %>
+<script src="<%= ach.webSdkUrl %>"></script>
+<script src="/js/square-ach.js" defer></script>
+<% } %>
 
 <article class="card" style="margin-top: 1.25rem;">
   <div class="card-head">
@@ -83,7 +110,7 @@
           <td><%= fmtDate(p.date) %></td>
           <td><%= fmtMoney(p.amount) %></td>
           <td><%= p.method || '—' %></td>
-          <td><a href="/receipt/<%= encodeURIComponent(p.confirmationId) %>"><%= p.confirmationId %></a></td>
+          <td><%= p.confirmationId || '—' %></td>
         </tr>
         <% }) %>
       </tbody>

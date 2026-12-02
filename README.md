@@ -20,7 +20,7 @@ Open **http://localhost:3847**
 | Item | Value |
 |------|--------|
 | Demo cell phone | set in `note.borrower.phone` / `DEMO_BORROWER_PHONE` |
-| Demo password | `ABC12345` |
+| Demo password | set with `DEMO_BORROWER_PASSWORD`. The login page does not show it. |
 | Default port | `3847` |
 
 Dev with auto-reload: `npm run dev`
@@ -31,7 +31,7 @@ Dev with auto-reload: `npm run dev`
 |------|-------------|
 | `/login` | Demo borrower sign-in (session cookie) |
 | `/dashboard` | Balance, next payment split, YTD interest, recent history |
-| `/pay` | Fake card tokenization; one payment per calendar month; posts to QBO when configured |
+| `/pay` | ACH-only Square bank draft for the amount due. The note updates when Square reports the transfer complete |
 | `/receipt/:id` | Confirmation + principal/interest + QBO status |
 | `/amortization` | Local schedule from `data/amortization.json` (independent of QBO) |
 | `/settings/qbo` | QBO connection status + **Connect QuickBooks** OAuth |
@@ -41,7 +41,7 @@ Dev with auto-reload: `npm run dev`
 
 ## Sample note — Murillo
 
-- Borrower: Jorge & Daniella Murillo (login = cell phone + temp password `ABC12345`)
+- Borrower: Jorge & Daniella Murillo (login = cell phone + password). The sign-in page does not display the password.
 - Property: 405 Habanero, Donna, TX 78537 (Hidalgo County)
 - Note: **$59,590** · **9.68%** · payment **$562.28** · first payment **5/1/2017**
 - Data: `data/note.json`, `data/payments.json`, `data/amortization.json` (local; not from QBO)
@@ -65,6 +65,10 @@ See `.env.example`.
 | `QBO_BANK_DEPOSIT_ACCOUNT_ID` | Debit: Undeposited Funds or Bank |
 | `QBO_PRINCIPAL_INCOME_OR_ASSET_ACCOUNT_ID` | Credit: Note Receivable (asset) |
 | `QBO_INTEREST_INCOME_ACCOUNT_ID` | Credit: Interest Income |
+| `SQUARE_ENVIRONMENT` | `sandbox` or `production` |
+| `SQUARE_APPLICATION_ID` / `SQUARE_LOCATION_ID` | Square Web Payments SDK (public) |
+| `SQUARE_ACCESS_TOKEN` | Server-side Payments API token |
+| `SQUARE_WEBHOOK_NOTIFICATION_URL` / `SQUARE_WEBHOOK_SIGNATURE_KEY` | `payment.updated` signature check |
 
 **Without QBO vars**, payments still succeed locally. Receipt shows **Pending QuickBooks sync**.
 
@@ -72,11 +76,11 @@ Tokens from Connect are written to `data/qbo-tokens.json` (gitignored). Rotated 
 
 ## Payment behavior
 
-1. Fake card form collects brand + last4 (nothing is charged; no Stripe keys needed).
-2. Enforces **one payment per calendar month**.
-3. Applies the next **local** amortization row (principal/interest split from Murillo schedule), updates balance + YTD interest in `data/note.json`, appends to `data/payments.json`.
-4. Attempts QuickBooks Online **Journal Entry** via `services/qbo.js` using that same P/I split.
-5. Redirects to receipt (`Synced` + JE id, or **Pending QuickBooks sync**).
+1. `/pay` shows one button: pay the amount due from a bank account. There is no card field and no PayPal link.
+2. The browser uses Square's Web Payments SDK. Plaid returns a one-time `bauth:` token. The server charges that token for the amount it calculated, in cents.
+3. The draft is saved in `data/ach-intents.json` and on the Square payment. The note balance does not change yet. A deploy can wipe the local file; the Square payment still carries the snapshot, and the portal rebuilds the draft from it. Set `TWB_DATA_DIR` to a persistent disk so the note itself survives deploys.
+4. Square calls `POST /webhooks/square` when the transfer finishes (usually 2 to 3 business days). `COMPLETED` for the same amount applies the snapshotted installments. `FAILED` leaves the balance alone.
+5. A second draft is blocked while one is still processing. QuickBooks is not posted from this page.
 
 ## QuickBooks Online — Jason setup checklist
 

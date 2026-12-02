@@ -5,12 +5,18 @@ services:
     plan: starter
     buildCommand: npm install --omit=dev
     startCommand: node server.js
+    disk:
+      name: twb-borrower-data
+      mountPath: /var/data
+      sizeGB: 1
     envVars:
+      - key: TWB_DATA_DIR
+        value: /var/data
       - key: NODE_VERSION
         value: "22.23.4"
       - key: SESSION_SECRET
         generateValue: true
       - key: DEMO_BORROWER_PASSWORD
-        value: ABC12345
+        sync: false
       - key: PAYPAL_ME_USERNAME
         value: jasongvalenzuela

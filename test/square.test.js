@@ -1,0 +1,214 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const square = require('../services/square');
+
+test('toCents rounds note amounts to cents and rejects a zero or oversized draft', () => {
+  assert.equal(square.toCents(612.28), 61228);
+  assert.equal(square.toCents(2399.12), 239912);
+  assert.equal(square.toCents('562.28'), 56228);
+  assert.throws(() => square.toCents(0), /greater than zero/);
+  assert.throws(() => square.toCents(50000.01), /50,000/);
+});
+
+test('webhook signature matches Square HMAC of url plus body', () => {
+  const key = 'test-signature-key';
+  const url = 'https://servicing.txwbllc.com/webhooks/square';
+  const body = '{"type":"payment.updated"}';
+  const signature = crypto.createHmac('sha256', key).update(url + body).digest('base64');
+  assert.equal(
+    square.verifyWebhookSignature({
+      rawBody: body,
+      signature,
+      signatureKey: key,
+      notificationUrl: url,
+    }),
+    true
+  );
+  assert.equal(
+    square.verifyWebhookSignature({
+      rawBody: body,
+      signature: signature.slice(0, -1) + 'A',
+      signatureKey: key,
+      notificationUrl: url,
+    }),
+    false
+  );
+  assert.equal(
+    square.verifyWebhookSignature({
+      rawBody: body,
+      signature,
+      signatureKey: '',
+      notificationUrl: url,
+    }),
+    false
+  );
+});
+
+test('the pay button stays off until the webhook can be checked', () => {
+  const keys = [
+    'SQUARE_APPLICATION_ID',
+    'SQUARE_LOCATION_ID',
+    'SQUARE_ACCESS_TOKEN',
+    'SQUARE_WEBHOOK_SIGNATURE_KEY',
+    'SQUARE_WEBHOOK_NOTIFICATION_URL',
+  ];
+  const previous = {};
+  keys.forEach((key) => {
+    previous[key] = process.env[key];
+  });
+  process.env.SQUARE_APPLICATION_ID = 'app';
+  process.env.SQUARE_LOCATION_ID = 'loc';
+  process.env.SQUARE_ACCESS_TOKEN = 'token';
+  delete process.env.SQUARE_WEBHOOK_SIGNATURE_KEY;
+  delete process.env.SQUARE_WEBHOOK_NOTIFICATION_URL;
+  assert.equal(square.isConfigured(), false);
+  process.env.SQUARE_WEBHOOK_SIGNATURE_KEY = 'sig';
+  process.env.SQUARE_WEBHOOK_NOTIFICATION_URL = 'https://servicing.txwbllc.com/webhooks/square';
+  assert.equal(square.isConfigured(), true);
+  keys.forEach((key) => {
+    if (previous[key] == null) delete process.env[key];
+    else process.env[key] = previous[key];
+  });
+});
+
+test('a Square payment note can rebuild the draft after the local file is gone', () => {
+  const intent = {
+    id: '11111111-1111-1111-1111-111111111111',
+    noteId: 'NOTE-MURILLO-405-HABANERO',
+    amountCents: 239912,
+    snapshot: {
+      nextPaymentNumber: 113,
+      catchUp: 4,
+      principal: 800,
+      interest: 1449.12,
+      lateFees: 150,
+      amount: 2399.12,
+      lastBalance: 44000,
+      dueDate: '2026-09',
+    },
+  };
+  const note = square.encodeAchNote(intent);
+  const decoded = square.decodeAchNote({ id: 'pay_1', note });
+  assert.equal(decoded.noteId, intent.noteId);
+  assert.equal(decoded.amountCents, 239912);
+  assert.equal(decoded.snapshot.catchUp, 4);
+  assert.equal(decoded.snapshot.lastBalance, 44000);
+});
+
+test('a recorded payment with an unmoved note still needs the balance update', () => {
+  assert.equal(square.planSettlementWrite({ paymentExists: true, noteAtSnapshot: true }), 'finish-note');
+  assert.equal(square.planSettlementWrite({ paymentExists: true, noteAtSnapshot: false }), 'already-applied');
+  assert.equal(square.planSettlementWrite({ paymentExists: false, noteAtSnapshot: true }), 'write-both');
+  assert.equal(square.planSettlementWrite({ paymentExists: false, noteAtSnapshot: false }), 'schedule-moved');
+});
+
+test('other amounts must be whole monthly payments and at least the monthly payment plus late fees', () => {
+  const store = require('../services/store');
+  const monthly = 562.28;
+  const months = ['2026-09', '2026-10', '2026-11', '2026-12'];
+  const allocations = months.map((month, index) => {
+    const lateFee = index < 3 ? 50 : 0;
+    return { month, lateFee, amount: monthly, total: monthly + lateFee };
+  });
+  const due = {
+    onTimePayment: monthly,
+    regularPayment: monthly,
+    lateFeeAmount: 50,
+    lateFees: 150,
+    total: 2399.12,
+    missedPayments: 4,
+    unpaidMonths: months,
+    openLateFeeMonthKeys: months.slice(0, 3),
+    paymentSplit: { allocations },
+  };
+  const choices = store.paymentChoices(due);
+  assert.equal(choices.monthly, 562.28);
+  assert.equal(choices.minimum, 712.28);
+  assert.equal(choices.nextPayment, 612.28);
+  assert.equal(choices.balance, 2399.12);
+  assert.equal(store.selectPayment(due, 'monthly').amount, 612.28);
+  assert.equal(store.selectPayment(due, 'balance').amount, 2399.12);
+  assert.equal(store.selectPayment(due, 'other', '1124.56').installments, 2);
+  assert.throws(() => store.selectPayment(due, 'other', '562.28'), /smallest payment/);
+  assert.throws(() => store.selectPayment(due, 'other', '600'), /multiple/);
+  assert.throws(() => store.selectPayment(due, 'other', '2811.40'), /more than the current balance/);
+});
+
+test('a bank draft updates the note only after Square says completed for the same amount', () => {
+  const intent = { status: 'PENDING', amountCents: 61228 };
+  const payment = {
+    id: 'pay_1',
+    status: 'PENDING',
+    amount_money: { amount: 61228, currency: 'USD' },
+  };
+  assert.deepEqual(square.decideSettlement(intent, payment), { action: 'pending' });
+  assert.deepEqual(square.decideSettlement(intent, { ...payment, status: 'COMPLETED' }), { action: 'apply' });
+  assert.deepEqual(square.decideSettlement(intent, { ...payment, status: 'FAILED' }), { action: 'fail' });
+  assert.deepEqual(
+    square.decideSettlement(intent, {
+      ...payment,
+      status: 'COMPLETED',
+      amount_money: { amount: 100, currency: 'USD' },
+    }),
+    { action: 'hold', reason: 'amount' }
+  );
+  assert.deepEqual(square.decideSettlement({ ...intent, status: 'COMPLETED' }, payment), { action: 'noop' });
+});
+
+test('the December 1 sandbox draft is removed and September stays paid', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twb-note-'));
+  for (const file of ['note.json', 'payments.json', 'amortization.json']) {
+    fs.copyFileSync(path.join(__dirname, '..', 'data', file), path.join(dir, file));
+  }
+  const note = JSON.parse(fs.readFileSync(path.join(dir, 'note.json'), 'utf8'));
+  note.state.currentPrincipalBalance = 44018.88;
+  note.state.nextPaymentNumber = 117;
+  note.billing.paidInstallments = 11;
+  fs.writeFileSync(path.join(dir, 'note.json'), JSON.stringify(note));
+  const payments = JSON.parse(fs.readFileSync(path.join(dir, 'payments.json'), 'utf8'));
+  payments.payments = payments.payments.filter((payment) => payment.confirmationId !== 'MURILLO-PMT-0113');
+  payments.payments.push({
+    paymentNumber: 113,
+    date: '2026-12-01',
+    amount: 2399.12,
+    principal: 812.33,
+    interest: 1436.79,
+    confirmationId: 'u0nCHaWOsWihdptzAdiAvXboDXUZY',
+    squarePaymentId: 'u0nCHaWOsWihdptzAdiAvXboDXUZY',
+    method: 'ACH bank transfer',
+  });
+  fs.writeFileSync(path.join(dir, 'payments.json'), JSON.stringify(payments));
+
+  const child = spawnSync(
+    process.execPath,
+    [
+      '-e',
+      "const store=require('./services/store'); if(!store.reverseSandboxTestDraft()) process.exit(2); const note=store.getNote(); const ids=store.getPayments().map(p=>p.confirmationId); if(note.state.currentPrincipalBalance!==44630.57||note.state.nextPaymentNumber!==114) process.exit(3); if(ids.includes('u0nCHaWOsWihdptzAdiAvXboDXUZY')||!ids.includes('MURILLO-PMT-0113')) process.exit(4);",
+    ],
+    { cwd: path.join(__dirname, '..'), env: { ...process.env, TWB_DATA_DIR: dir }, encoding: 'utf8' }
+  );
+  assert.equal(child.status, 0, child.stderr || child.stdout);
+});
+
+test('the placeholder cell is replaced with the borrower cell and left alone after that', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twb-phone-'));
+  fs.copyFileSync(path.join(__dirname, '..', 'data', 'note.json'), path.join(dir, 'note.json'));
+  const note = JSON.parse(fs.readFileSync(path.join(dir, 'note.json'), 'utf8'));
+  note.borrower.phone = '9565550100';
+  fs.writeFileSync(path.join(dir, 'note.json'), JSON.stringify(note));
+  const script =
+    "const store=require('./services/store'); if(!store.useBorrowerPhone()) process.exit(2); const phone=store.getNote().borrower.phone; if(phone!=='9563633095') process.exit(3); if(store.useBorrowerPhone()) process.exit(4);";
+  const child = spawnSync(process.execPath, ['-e', script], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, TWB_DATA_DIR: dir },
+    encoding: 'utf8',
+  });
+  assert.equal(child.status, 0, child.stderr || child.stdout);
+});

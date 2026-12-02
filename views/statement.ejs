@@ -1,0 +1,72 @@
+<%- include('layout-start') %>
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Statement</p>
+    <h1><%= note.borrower.name %></h1>
+    <p class="muted"><%= note.property.address %>, <%= note.property.city %>, <%= note.property.state %> <%= note.property.zip %></p>
+  </div>
+  <a class="btn btn-primary" href="/statement.pdf">Download PDF</a>
+</div>
+
+<article class="card">
+  <h2>Account</h2>
+  <dl class="kv">
+    <div><dt>Note</dt><dd><%= note.noteId %></dd></div>
+    <div><dt>Statement date</dt><dd><%= statementDate %></dd></div>
+    <div><dt>Current principal</dt><dd><%= fmtMoney(note.state.currentPrincipalBalance) %></dd></div>
+    <div><dt>Monthly payment</dt><dd><%= fmtMoney(note.terms.monthlyPayment) %></dd></div>
+    <div><dt>Interest rate</dt><dd><%= note.terms.interestRateDisplay %></dd></div>
+    <div><dt>Next due</dt><dd><%= note.state.nextPaymentDueDate ? fmtDate(note.state.nextPaymentDueDate) : 'None' %></dd></div>
+    <div><dt>Amount due</dt><dd><strong><%= fmtMoney(amountDue.total) %></strong></dd></div>
+  </dl>
+</article>
+
+<article class="card">
+  <h2>Amount due</h2>
+  <% const allocations = (amountDue.paymentSplit && amountDue.paymentSplit.allocations) || []; %>
+  <% if (!(amountDue.total > 0) || !allocations.length) { %>
+  <p class="muted">Nothing is due right now.</p>
+  <% } else { %>
+  <dl class="kv">
+    <% allocations.forEach(function(item) { %>
+    <div>
+      <dt><%= monthLabel(item.month) %> payment<% if (item.lateFee > 0) { %> (includes <%= fmtMoney(item.lateFee) %> late fee)<% } %></dt>
+      <dd><%= fmtMoney(item.total != null ? item.total : item.amount) %></dd>
+    </div>
+    <% }) %>
+    <div><dt>Total due</dt><dd><strong><%= fmtMoney(amountDue.total) %></strong></dd></div>
+  </dl>
+  <% } %>
+</article>
+
+<article class="card">
+  <h2>Recent payments</h2>
+  <% if (!payments.length) { %>
+  <p class="muted">No payments posted yet.</p>
+  <% } else { %>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Amount</th>
+          <th>Method</th>
+          <th>Confirmation</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% payments.forEach(function(p) { %>
+        <tr>
+          <td><%= fmtDate(p.date) %></td>
+          <td><%= fmtMoney(p.amount) %></td>
+          <td><%= p.method || '—' %></td>
+          <td><%= p.confirmationId || '—' %></td>
+        </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+  <% } %>
+  <p class="muted">This statement is a copy of the note on the date above.</p>
+</article>
+<%- include('layout-end') %>

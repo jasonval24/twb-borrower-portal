@@ -8,6 +8,18 @@
   <span class="badge">DEMO NOTE</span>
 </div>
 
+<% if (openAch) { %>
+<div class="alert alert-info">
+  <% if (openAch.status === 'COMPLETED_UNAPPLIED') { %>
+  A bank draft for <%= fmtMoney(openAch.amount) %> cleared and still needs to be matched to this note.
+  <% } else if (openAch.status === 'unknown') { %>
+  A bank draft for <%= fmtMoney(openAch.amount) %> was sent and is waiting on confirmation. Do not pay again.
+  <% } else { %>
+  A bank draft for <%= fmtMoney(openAch.amount) %> is processing. The amount due stays until Square marks it complete.
+  <% } %>
+</div>
+<% } %>
+
 <div class="grid metrics">
   <article class="card metric">
     <h2>Current principal</h2>
@@ -51,6 +63,7 @@
       <a class="btn btn-primary" href="/pay">Make payment · <%= fmtMoney(amountDue.total) %></a>
       <% } %>
       <a class="btn btn-secondary" href="/amortization">View amortization</a>
+      <a class="btn btn-secondary" href="/statement">Statement</a>
     </div>
     <% } else { %>
     <p>This note has no remaining payments.</p>
@@ -99,7 +112,7 @@
           <td><%= fmtMoney(p.principal) %></td>
           <td><%= fmtMoney(p.interest) %></td>
           <td><%= p.method || '—' %></td>
-          <td><a href="/receipt/<%= encodeURIComponent(p.confirmationId) %>"><%= p.confirmationId %></a></td>
+          <td><%= p.confirmationId || '—' %></td>
         </tr>
         <% }) %>
       </tbody>
