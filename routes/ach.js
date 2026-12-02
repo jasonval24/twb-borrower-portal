@@ -85,6 +85,18 @@ function createAchRouter({ store, square, requireAuth }) {
       return res.status(status).json({ error: err.message || 'This payment cannot be started.' });
     }
 
+    let paymentNote;
+    try {
+      paymentNote = square.encodeAchNote(intent);
+    } catch (err) {
+      store.updateAchIntent(intent.id, {
+        status: 'FAILED',
+        failureMessage: 'The bank draft could not be prepared.',
+      });
+      console.error('Square ACH note failed', err.code || err.message);
+      return res.status(400).json({ error: 'This payment could not be started. Nothing was charged.' });
+    }
+
     let created;
     try {
       created = await square.createAchPayment({
@@ -92,7 +104,7 @@ function createAchRouter({ store, square, requireAuth }) {
         amountDollars: selection.amount,
         idempotencyKey: intent.idempotencyKey,
         referenceId: intent.id,
-        note: square.encodeAchNote(intent),
+        note: paymentNote,
       });
     } catch (err) {
       store.updateAchIntent(intent.id, {

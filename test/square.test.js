@@ -173,6 +173,37 @@ test('a rebuilt Square draft still remembers late fees that were not on the cove
   assert.deepEqual(fromSplitOnly.billing.satisfiedLateFeeMonths, ['2026-10', '2026-11']);
 });
 
+test('a long late-fee list still fits in the Square note and does not block the draft', () => {
+  const square = require('../services/square');
+  const months = [];
+  for (let i = 0; i < 120; i += 1) {
+    const date = new Date(2017, 4 + i, 1);
+    months.push(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`);
+  }
+  const intent = {
+    id: '33333333-3333-3333-3333-333333333333',
+    noteId: 'NOTE-MURILLO-405-HABANERO',
+    amountCents: 66228,
+    snapshot: {
+      nextPaymentNumber: 114,
+      catchUp: 1,
+      principal: 202.26,
+      interest: 360.02,
+      lateFees: 6000,
+      amount: 662.28,
+      lastBalance: 44428.31,
+      dueDate: '2026-10',
+      unpaidMonths: [months[0]],
+      collectedLateFeeMonths: months,
+    },
+  };
+  const encoded = square.encodeAchNote(intent);
+  assert.ok(encoded.length <= 500);
+  const decoded = square.decodeAchNote({ id: 'pay_long', note: encoded });
+  assert.ok(decoded.snapshot.collectedLateFeeMonths.includes(months[1]));
+  assert.equal(decoded.snapshot.collectedLateFeeMonths.includes(months[0]), false);
+});
+
 test('a recorded payment with an unmoved note still needs the balance update', () => {
   assert.equal(square.planSettlementWrite({ paymentExists: true, noteAtSnapshot: true }), 'finish-note');
   assert.equal(square.planSettlementWrite({ paymentExists: true, noteAtSnapshot: false }), 'already-applied');

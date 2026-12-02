@@ -111,6 +111,42 @@ function decideSettlement(intent, payment) {
   return { action: 'ignore' };
 }
 
+function lateFeeCode(ym) {
+  const match = /^(\d{4})-(\d{2})$/.exec(String(ym || ''));
+  if (!match) return '';
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) return '';
+  return match[1].slice(-2) + match[2];
+}
+
+function expandLateFeeCodes(value) {
+  if (Array.isArray(value)) return value.filter((ym) => lateFeeCode(ym)).map((ym) => String(ym));
+  const text = String(value || '');
+  const months = [];
+  for (let i = 0; i + 4 <= text.length; i += 4) {
+    const code = text.slice(i, i + 4);
+    if (!/^\d{4}$/.test(code)) continue;
+    const month = Number(code.slice(2));
+    if (month < 1 || month > 12) continue;
+    months.push(`20${code.slice(0, 2)}-${code.slice(2)}`);
+  }
+  return months;
+}
+
+function lateFeeCodesForNote(snapshot) {
+  const months = Array.isArray(snapshot.collectedLateFeeMonths) ? snapshot.collectedLateFeeMonths : [];
+  const covered = new Set(snapshot.unpaidMonths || []);
+  const uncovered = [];
+  const rest = [];
+  for (const ym of months) {
+    const code = lateFeeCode(ym);
+    if (!code) continue;
+    if (covered.has(ym)) rest.push(code);
+    else uncovered.push(code);
+  }
+  return uncovered.concat(rest).join('');
+}
+
 function encodeAchNote(intent) {
   const snapshot = intent.snapshot || {};
   const payload = {
@@ -126,9 +162,23 @@ function encodeAchNote(intent) {
     c: intent.amountCents,
     b: snapshot.lastBalance,
     d: snapshot.dueDate || null,
-    lf: Array.isArray(snapshot.collectedLateFeeMonths) ? snapshot.collectedLateFeeMonths : [],
   };
-  const text = 'TWB1 ' + JSON.stringify(payload);
+  const codes = lateFeeCodesForNote(snapshot);
+  const withFees = (feeCodes) => {
+    const body = feeCodes ? { ...payload, lf: feeCodes } : payload;
+    return `TWB1 ${JSON.stringify(body)}`;
+  };
+  let text = withFees(codes);
+  if (text.length > 500 && codes) {
+    let keep = 0;
+    let limit = codes.length / 4;
+    while (keep < limit) {
+      const mid = Math.ceil((keep + limit) / 2);
+      if (withFees(codes.slice(0, mid * 4)).length <= 500) keep = mid;
+      else limit = mid - 1;
+    }
+    text = withFees(keep ? codes.slice(0, keep * 4) : '');
+  }
   if (text.length > 500) {
     const err = new Error('Payment note is too long.');
     err.code = 'NOTE_TOO_LONG';
@@ -165,7 +215,7 @@ function decodeAchNote(payment) {
       dueDate: payload.d,
       paymentSplit: null,
       unpaidMonths: [],
-      collectedLateFeeMonths: Array.isArray(payload.lf) ? payload.lf : [],
+      collectedLateFeeMonths: expandLateFeeCodes(payload.lf),
     },
   };
 }
