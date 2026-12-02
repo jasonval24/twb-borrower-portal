@@ -221,7 +221,10 @@ function computeAmountDue(note = getNote(), asOf = new Date()) {
   const missedPayments = unpaidMonths.length;
 
   // Late fee applies only after the installment is unpaid more than graceDays past its due date.
+  // A fee already collected with an earlier payment is not charged again.
+  const satisfiedLateFees = new Set(billing.satisfiedLateFeeMonths || []);
   const openLateFeeMonthKeys = unpaidMonths.filter((ym) => {
+    if (satisfiedLateFees.has(ym)) return false;
     const { y, m } = parseMonth(ym);
     return lateFeeIsDue(y, m, dueDay, graceDays, asOf);
   });
@@ -523,6 +526,7 @@ function buildDueSnapshot(note, due, selection) {
     unpaidMonths: months,
     lastBalance: lastRow ? money(lastRow.balance) : money(note.state.currentPrincipalBalance),
     paymentSplit: split,
+    collectedLateFeeMonths: lateKeys.slice(),
     dueDate: months[0] || (lastRow && lastRow.dueDate) || null,
   };
 }
@@ -582,6 +586,11 @@ function createAchIntent({ note, due, accountHolderName, selection }) {
 function advanceNote(note, snapshot, payDate) {
   if (note.billing) {
     note.billing.paidInstallments = Number(note.billing.paidInstallments || 0) + snapshot.catchUp;
+    const collected = snapshot.collectedLateFeeMonths || [];
+    if (collected.length) {
+      const prior = Array.isArray(note.billing.satisfiedLateFeeMonths) ? note.billing.satisfiedLateFeeMonths : [];
+      note.billing.satisfiedLateFeeMonths = [...new Set([...prior, ...collected])].sort();
+    }
   }
 
   const year = Number(payDate.slice(0, 4));
@@ -915,6 +924,7 @@ module.exports = {
   paymentChoices,
   selectPayment,
   buildDueSnapshot,
+  advanceNote,
   buildPaymentSplit,
   getOpenAchIntent,
   createAchIntent,

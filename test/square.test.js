@@ -185,6 +185,13 @@ test('a late fee is $50 more than 3 days after the due date and is not part of t
   assert.equal(snapshot.amount, 662.28);
   assert.equal(snapshot.lateFees, 100);
   assert.equal(Math.round((snapshot.principal + snapshot.interest) * 100), 56228);
+  store.advanceNote(note, snapshot, '2026-12-04');
+  const afterPayment = store.computeAmountDue(note, new Date(2026, 11, 4, 18));
+  const november = afterPayment.paymentSplit.allocations.find((line) => line.month === '2026-11');
+  assert.equal(november.amount, 562.28);
+  assert.equal(november.lateFee, 0);
+  assert.equal(afterPayment.lateFees, 0);
+  assert.ok(note.billing.satisfiedLateFeeMonths.includes('2026-11'));
 });
 
 test('a bank draft updates the note only after Square says completed for the same amount', () => {
