@@ -1,6 +1,6 @@
 {
   "noteId": "NOTE-MURILLO-405-HABANERO",
-  "source": "Murillo amortization schedule per Jason (on-time payment $562.28, 9.68%, principal $59,590, first payment 2017-05-01). Portal payment schedule follows this table; late fee $50 from the 10th is billing-only.",
+  "source": "Murillo amortization schedule per Jason (on-time payment $562.28, 9.68%, principal $59,590, first payment 2017-05-01). Portal payment schedule follows this table; late fee $50 more than 3 days after the due date is billing-only.",
   "generatedFor": "Murillo",
   "monthlyPayment": 562.28,
   "interestRateAnnual": 0.0968,

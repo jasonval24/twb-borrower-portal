@@ -150,11 +150,29 @@ function buildPaymentSplit(due, note = getNote()) {
   };
 }
 
+const PROMISSORY_BASE_PAYMENT = 562.28;
+const LATE_FEE_GRACE_DAYS = 3;
+
+function lateFeeGraceDays(billing) {
+  if (billing && billing.lateFeeGraceDays != null && billing.lateFeeGraceDays !== '') {
+    return Number(billing.lateFeeGraceDays);
+  }
+  return LATE_FEE_GRACE_DAYS;
+}
+
+/** True once the installment has remained unpaid more than graceDays after its due date. */
+function lateFeeIsDue(year, month, dueDay, graceDays, asOf) {
+  const due = new Date(year, month - 1, dueDay);
+  const threshold = new Date(due.getFullYear(), due.getMonth(), due.getDate() + Number(graceDays) + 1);
+  const day = new Date(asOf.getFullYear(), asOf.getMonth(), asOf.getDate());
+  return day.getTime() >= threshold.getTime();
+}
+
 /**
  * Amount due from calendar billing rules (independent of QBO UI).
- * On-time installment (dueDay): onTimePayment. Flat lateFeeAmount starts on lateFeeDay
- * of that month (on-time + late fee). Historical/informational late-fee tallies are never
- * added to the payable total.
+ * On-time installment (dueDay): onTimePayment. A flat late fee is added only after
+ * that installment is unpaid more than lateFeeGraceDays after its due date.
+ * The late fee is never folded into the base installment.
  */
 function computeAmountDue(note = getNote(), asOf = new Date()) {
   const billing = note.billing || {};
@@ -167,7 +185,7 @@ function computeAmountDue(note = getNote(), asOf = new Date()) {
   );
   const lateFeeAmount = money(billing.lateFeeAmount != null ? billing.lateFeeAmount : 0);
   const lateAmount = money(onTime + lateFeeAmount);
-  const lateFeeDay = Number(billing.lateFeeDay != null ? billing.lateFeeDay : 10);
+  const graceDays = lateFeeGraceDays(billing);
   const dueDay = Number(billing.dueDay != null ? billing.dueDay : 1);
   const startYm = billing.billingStartMonth || String(note.terms.firstPaymentDate || '').slice(0, 7);
   const paidInstallments = Number(
@@ -202,11 +220,10 @@ function computeAmountDue(note = getNote(), asOf = new Date()) {
   const unpaidMonths = allDueMonths.slice(paidInstallments);
   const missedPayments = unpaidMonths.length;
 
-  // Late fee applies starting lateFeeDay of that unpaid month.
+  // Late fee applies only after the installment is unpaid more than graceDays past its due date.
   const openLateFeeMonthKeys = unpaidMonths.filter((ym) => {
     const { y, m } = parseMonth(ym);
-    const threshold = new Date(y, m - 1, lateFeeDay, 0, 0, 0, 0);
-    return asOf.getTime() >= threshold.getTime();
+    return lateFeeIsDue(y, m, dueDay, graceDays, asOf);
   });
 
   // Informational only — never part of the payable total (Jason 2026-10-02).
@@ -218,7 +235,7 @@ function computeAmountDue(note = getNote(), asOf = new Date()) {
   const lateFeeMonthKeys = openLateFeeMonthKeys.slice().sort();
   const lateFeeMonths = lateFeeMonthKeys.length;
 
-  // Per-month due: on-time before the 10th, on-time + late fee from the 10th.
+  // Per-month due: the base installment, plus the flat late fee once the grace has passed.
   const missedAmount = money(
     unpaidMonths.reduce((sum, ym) => {
       return sum + (openLateFeeMonthKeys.includes(ym) ? lateAmount : onTime);
@@ -389,9 +406,7 @@ function paymentChoices(due) {
   const lateFees = money(due.lateFees || 0);
   const minimum = money(monthly + lateFees);
   const balance = money(due.total || 0);
-  const allocations = (due.paymentSplit && due.paymentSplit.allocations) || [];
-  const nextPayment = allocations[0] ? money(allocations[0].total) : monthly;
-  return { monthly, lateFees, minimum, balance, nextPayment };
+  return { monthly, lateFees, minimum, balance, nextPayment: minimum };
 }
 
 function selectPayment(due, choice, customAmount) {
@@ -402,7 +417,7 @@ function selectPayment(due, choice, customAmount) {
     throw err;
   }
   if (choice === 'monthly') {
-    return { choice, amount: choices.nextPayment, installments: 1 };
+    return { choice, amount: choices.minimum, installments: 1 };
   }
   if (choice === 'balance') {
     return {
@@ -414,12 +429,12 @@ function selectPayment(due, choice, customAmount) {
   if (choice === 'other') {
     const amount = money(customAmount);
     const monthlyCents = Math.round(choices.monthly * 100);
+    const lateCents = Math.round(choices.lateFees * 100);
     const cents = Math.round(amount * 100);
-    if (!monthlyCents || cents <= 0 || cents % monthlyCents !== 0) {
-      const err = new Error(
-        `Enter a multiple of ${choices.monthly.toFixed(2)}. Partial payments are not accepted.`
-      );
-      err.code = 'NOT_MULTIPLE';
+    const baseCents = cents - lateCents;
+    if (cents > Math.round(choices.balance * 100)) {
+      const err = new Error('That amount is more than the current balance due.');
+      err.code = 'ABOVE_BALANCE';
       throw err;
     }
     if (cents < Math.round(choices.minimum * 100)) {
@@ -429,12 +444,16 @@ function selectPayment(due, choice, customAmount) {
       err.code = 'BELOW_MINIMUM';
       throw err;
     }
-    if (cents > Math.round(choices.balance * 100)) {
-      const err = new Error('That amount is more than the current balance due.');
-      err.code = 'ABOVE_BALANCE';
+    if (!monthlyCents || baseCents <= 0 || baseCents % monthlyCents !== 0) {
+      const err = new Error(
+        lateCents > 0
+          ? `Enter one or more payments of ${choices.monthly.toFixed(2)} plus the ${choices.lateFees.toFixed(2)} late fees.`
+          : `Enter a multiple of ${choices.monthly.toFixed(2)}. Partial payments are not accepted.`
+      );
+      err.code = 'NOT_MULTIPLE';
       throw err;
     }
-    return { choice, amount, installments: cents / monthlyCents };
+    return { choice, amount, installments: baseCents / monthlyCents };
   }
   const err = new Error('Choose a payment amount.');
   err.code = 'BAD_CHOICE';
@@ -460,19 +479,38 @@ function buildDueSnapshot(note, due, selection) {
     covered += 1;
   }
   const months = (due.unpaidMonths || []).slice(0, covered);
-  const lateKeys = new Set(due.openLateFeeMonthKeys || []);
+  const lateKeys = due.openLateFeeMonthKeys || [];
   const lateFeeAmount = money(due.lateFeeAmount || 0);
-  const lateMonths = months.filter((ym) => lateKeys.has(ym));
-  const lateFees = money(lateMonths.length * lateFeeAmount);
+  const coveredLate = lateKeys.filter((ym) => months.includes(ym));
+  const uncoveredLate = lateKeys.filter((ym) => !months.includes(ym));
+  const lateFees = money(due.lateFees != null ? due.lateFees : lateKeys.length * lateFeeAmount);
   const split = buildPaymentSplit(
     {
       ...due,
       unpaidMonths: months,
-      openLateFeeMonthKeys: lateMonths,
-      lateFees,
+      openLateFeeMonthKeys: coveredLate,
+      lateFees: money(coveredLate.length * lateFeeAmount),
     },
     note
   );
+  for (const ym of uncoveredLate) {
+    split.allocations.push({
+      month: ym,
+      label: `${ym} late fee`,
+      invoiceDocNumber: null,
+      invoiceId: null,
+      amount: 0,
+      lateFee: lateFeeAmount,
+      total: lateFeeAmount,
+      createIfMissing: false,
+      txnDate: `${ym}-01`,
+      isLate: true,
+    });
+  }
+  if (uncoveredLate.length) {
+    split.invoicePortion = money(split.allocations.reduce((sum, line) => sum + line.total, 0));
+    split.total = split.invoicePortion;
+  }
   const amount =
     selection && selection.amount != null ? money(selection.amount) : money(split.total || due.total);
   return {
@@ -804,6 +842,46 @@ function settleAchFromSquare(payment) {
   }
 }
 
+function usePromissoryPaymentTerms() {
+  const note = getNote();
+  if (!note.billing) note.billing = {};
+  const billing = note.billing;
+  let changed = false;
+
+  function unstack(obj, key) {
+    if (obj && sameMoney(obj[key], 612.28)) {
+      obj[key] = PROMISSORY_BASE_PAYMENT;
+      changed = true;
+    }
+  }
+
+  unstack(billing, 'onTimePayment');
+  unstack(billing, 'regularPayment');
+  unstack(note.terms, 'monthlyPayment');
+  unstack(note.state, 'nextPaymentAmount');
+  for (const entry of Object.values(billing.qboInvoiceMap || {})) {
+    unstack(entry, 'onTimeAmount');
+    unstack(entry, 'baseAmount');
+  }
+  if (Number(billing.lateFeeGraceDays) !== LATE_FEE_GRACE_DAYS) {
+    billing.lateFeeGraceDays = LATE_FEE_GRACE_DAYS;
+    changed = true;
+  }
+  if (billing.lateFeeDay != null) {
+    delete billing.lateFeeDay;
+    changed = true;
+  }
+  const noteText =
+    'On-time $562.28 (1st). $50 late fee when an installment is unpaid more than 3 days after its due date. September 2026 paid 2026-10-02 for $612.28 (#113). No $400 in totals. No portal invoice creation. History = payments actually received through Sep 2026 (#113).';
+  if (billing.notes !== noteText) {
+    billing.notes = noteText;
+    changed = true;
+  }
+  if (!changed) return false;
+  writeJson(NOTE_PATH, note);
+  return true;
+}
+
 function useBorrowerPhone() {
   const note = getNote();
   if (!note.borrower) return false;
@@ -836,6 +914,7 @@ module.exports = {
   computeAmountDue,
   paymentChoices,
   selectPayment,
+  buildDueSnapshot,
   buildPaymentSplit,
   getOpenAchIntent,
   createAchIntent,
@@ -844,4 +923,5 @@ module.exports = {
   reconcileAchFromSquare,
   reverseSandboxTestDraft,
   useBorrowerPhone,
+  usePromissoryPaymentTerms,
 };

@@ -34,7 +34,7 @@
       <% }) %>
     </ul>
     <p class="metric-value"><%= fmtMoney(amountDue.total) %></p>
-    <p class="muted">On-time <%= fmtMoney(amountDue.onTimePayment || amountDue.regularPayment) %> · late fee <%= fmtMoney(amountDue.lateFeeAmount) %> from the 10th</p>
+    <p class="muted">On-time <%= fmtMoney(amountDue.onTimePayment || amountDue.regularPayment) %> · late fee <%= fmtMoney(amountDue.lateFeeAmount) %> more than 3 days after the due date</p>
     <% } else { %>
     <p class="metric-value"><%= fmtMoney(amountDue.total) %></p>
     <% } %>
@@ -59,7 +59,7 @@
     <div class="alert alert-info">Bank payments are not turned on yet. Texas Wealth Builders still has to connect the Square account for this portal.</div>
     <button class="btn btn-primary btn-block" type="button" disabled>Pay from bank account</button>
     <% } else { %>
-    <form id="ach-form" class="stack" data-application-id="<%= ach.applicationId %>" data-location-id="<%= ach.locationId %>" data-amount="<%= paymentChoices.nextPayment.toFixed(2) %>" data-monthly="<%= paymentChoices.monthly.toFixed(2) %>" data-minimum="<%= paymentChoices.minimum.toFixed(2) %>" data-balance="<%= paymentChoices.balance.toFixed(2) %>" data-next="<%= paymentChoices.nextPayment.toFixed(2) %>">
+    <form id="ach-form" class="stack" data-application-id="<%= ach.applicationId %>" data-location-id="<%= ach.locationId %>" data-amount="<%= paymentChoices.nextPayment.toFixed(2) %>" data-monthly="<%= paymentChoices.monthly.toFixed(2) %>" data-late-fees="<%= paymentChoices.lateFees.toFixed(2) %>" data-minimum="<%= paymentChoices.minimum.toFixed(2) %>" data-balance="<%= paymentChoices.balance.toFixed(2) %>" data-next="<%= paymentChoices.nextPayment.toFixed(2) %>">
       <%- include('pay-choices', { disabled: false }) %>
       <div class="row-2">
         <label>

@@ -130,15 +130,61 @@ test('other amounts must be whole monthly payments and at least the monthly paym
   };
   const choices = store.paymentChoices(due);
   assert.equal(choices.monthly, 562.28);
+  assert.equal(choices.lateFees, 150);
   assert.equal(choices.minimum, 712.28);
-  assert.equal(choices.nextPayment, 612.28);
+  assert.equal(choices.nextPayment, 712.28);
   assert.equal(choices.balance, 2399.12);
-  assert.equal(store.selectPayment(due, 'monthly').amount, 612.28);
+  assert.equal(store.selectPayment(due, 'monthly').amount, 712.28);
   assert.equal(store.selectPayment(due, 'balance').amount, 2399.12);
-  assert.equal(store.selectPayment(due, 'other', '1124.56').installments, 2);
+  assert.equal(store.selectPayment(due, 'other', '1274.56').installments, 2);
+  assert.equal(store.selectPayment(due, 'other', '2399.12').installments, 4);
   assert.throws(() => store.selectPayment(due, 'other', '562.28'), /smallest payment/);
-  assert.throws(() => store.selectPayment(due, 'other', '600'), /multiple/);
+  assert.throws(() => store.selectPayment(due, 'other', '612.28'), /smallest payment/);
+  assert.throws(() => store.selectPayment(due, 'other', '1124.56'), /one or more payments/);
   assert.throws(() => store.selectPayment(due, 'other', '2811.40'), /more than the current balance/);
+});
+
+test('a late fee is $50 more than 3 days after the due date and is not part of the $562.28 base', () => {
+  const store = require('../services/store');
+  const note = {
+    terms: { monthlyPayment: 562.28, firstPaymentDate: '2017-05-01' },
+    state: { nextPaymentAmount: 562.28, nextPaymentNumber: 114, lastPaymentNumber: 113 },
+    billing: {
+      onTimePayment: 562.28,
+      regularPayment: 562.28,
+      dueDay: 1,
+      lateFeeAmount: 50,
+      lateFeeGraceDays: 3,
+      lateFeeDay: 10,
+      billingStartMonth: '2026-10',
+      paidInstallments: 0,
+    },
+  };
+  const beforeGraceEnds = store.computeAmountDue(note, new Date(2026, 11, 4, 18));
+  assert.equal(beforeGraceEnds.onTimePayment, 562.28);
+  assert.equal(beforeGraceEnds.lateFees, 100);
+  assert.equal(beforeGraceEnds.total, 1786.84);
+  const december = beforeGraceEnds.paymentSplit.allocations.find((line) => line.month === '2026-12');
+  assert.equal(december.amount, 562.28);
+  assert.equal(december.lateFee, 0);
+
+  const graceEnded = store.computeAmountDue(note, new Date(2026, 11, 5, 0, 1));
+  const decemberLate = graceEnded.paymentSplit.allocations.find((line) => line.month === '2026-12');
+  assert.equal(decemberLate.lateFee, 50);
+  assert.equal(decemberLate.total, 612.28);
+  assert.equal(graceEnded.lateFees, 150);
+  assert.equal(graceEnded.onTimePayment, 562.28);
+
+  const choices = store.paymentChoices(beforeGraceEnds);
+  assert.equal(choices.monthly, 562.28);
+  assert.equal(choices.minimum, 662.28);
+  const selection = store.selectPayment(beforeGraceEnds, 'monthly');
+  assert.equal(selection.amount, 662.28);
+  const snapshot = store.buildDueSnapshot(note, beforeGraceEnds, selection);
+  assert.equal(snapshot.catchUp, 1);
+  assert.equal(snapshot.amount, 662.28);
+  assert.equal(snapshot.lateFees, 100);
+  assert.equal(Math.round((snapshot.principal + snapshot.interest) * 100), 56228);
 });
 
 test('a bank draft updates the note only after Square says completed for the same amount', () => {
@@ -205,6 +251,47 @@ test('the placeholder cell is replaced with the borrower cell and left alone aft
   fs.writeFileSync(path.join(dir, 'note.json'), JSON.stringify(note));
   const script =
     "const store=require('./services/store'); if(!store.useBorrowerPhone()) process.exit(2); const phone=store.getNote().borrower.phone; if(phone!=='9563633095') process.exit(3); if(store.useBorrowerPhone()) process.exit(4);";
+  const child = spawnSync(process.execPath, ['-e', script], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, TWB_DATA_DIR: dir },
+    encoding: 'utf8',
+  });
+  assert.equal(child.status, 0, child.stderr || child.stdout);
+});
+
+test('posted September payment 113 stays $612.28', () => {
+  const payments = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'payments.json'), 'utf8'));
+  const september = payments.payments.find((payment) => payment.confirmationId === 'MURILLO-PMT-0113');
+  assert.equal(september.paymentNumber, 113);
+  assert.equal(september.amount, 612.28);
+  assert.equal(september.principal, 200.64);
+  assert.equal(september.interest, 361.64);
+  assert.equal(september.lateFees, 50);
+  assert.equal(september.date, '2026-10-02');
+});
+
+test('a stored 10-day late fee and a stacked $612.28 base are corrected without touching the borrower phone', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twb-terms-'));
+  fs.copyFileSync(path.join(__dirname, '..', 'data', 'note.json'), path.join(dir, 'note.json'));
+  fs.copyFileSync(path.join(__dirname, '..', 'data', 'payments.json'), path.join(dir, 'payments.json'));
+  const note = JSON.parse(fs.readFileSync(path.join(dir, 'note.json'), 'utf8'));
+  note.billing.onTimePayment = 612.28;
+  note.billing.regularPayment = 612.28;
+  note.billing.lateFeeDay = 10;
+  delete note.billing.lateFeeGraceDays;
+  note.borrower.phone = '9563633095';
+  fs.writeFileSync(path.join(dir, 'note.json'), JSON.stringify(note));
+  const script = [
+    "const store=require('./services/store');",
+    "if(!store.usePromissoryPaymentTerms()) process.exit(2);",
+    "const note=store.getNote();",
+    "if(note.billing.onTimePayment!==562.28||note.billing.regularPayment!==562.28) process.exit(3);",
+    "if(note.billing.lateFeeGraceDays!==3||note.billing.lateFeeDay!=null) process.exit(4);",
+    "if(note.borrower.phone!=='9563633095') process.exit(5);",
+    "const september=store.getPayments().find(p=>p.confirmationId==='MURILLO-PMT-0113');",
+    "if(!september||september.amount!==612.28) process.exit(6);",
+    "if(store.usePromissoryPaymentTerms()) process.exit(7);",
+  ].join('');
   const child = spawnSync(process.execPath, ['-e', script], {
     cwd: path.join(__dirname, '..'),
     env: { ...process.env, TWB_DATA_DIR: dir },
