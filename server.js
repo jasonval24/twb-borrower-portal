@@ -2,6 +2,7 @@
 
 require('dotenv').config();
 
+const crypto = require('crypto');
 const path = require('path');
 const express = require('express');
 const session = require('express-session');
@@ -19,6 +20,22 @@ const DEMO_PASSWORD = process.env.DEMO_BORROWER_PASSWORD || '';
 
 function digitsOnly(value) {
   return String(value || '').replace(/\D/g, '');
+}
+
+function sameSecret(left, right) {
+  const a = crypto.createHash('sha256').update(String(left), 'utf8').digest();
+  const b = crypto.createHash('sha256').update(String(right), 'utf8').digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+function adminUser(login, password) {
+  const adminLogin = String(process.env.ADMIN_LOGIN || '').trim().toLowerCase();
+  const adminPassword = String(process.env.ADMIN_PASSWORD || '');
+  const typed = String(login || '').trim().toLowerCase();
+  if (!adminLogin || !adminPassword || typed !== adminLogin || !sameSecret(password, adminPassword)) {
+    return null;
+  }
+  return { role: 'admin', name: 'Texas Wealth Builders', phone: null, email: null };
 }
 
 function borrowerPhone() {
@@ -131,6 +148,14 @@ app.post('/login', (req, res) => {
   const password = String(req.body.password || '');
   const expectedPhone = borrowerPhone();
   const note = store.getNote();
+  const admin = adminUser(phoneRaw, password);
+
+  if (admin) {
+    req.session.user = admin;
+    const next = String(req.query.next || req.body.next || '/dashboard');
+    const safeNext = next.startsWith('/') && !next.startsWith('//') ? next : '/dashboard';
+    return res.redirect(safeNext);
+  }
 
   if (!expectedPhone || !DEMO_PASSWORD) {
     return res.status(503).render('login', {
@@ -285,6 +310,7 @@ if (store.useBorrowerPhone()) {
 app.listen(PORT, () => {
   console.log(`TWB Borrower Portal listening on http://localhost:${PORT}`);
   console.log(`Borrower login phone: ${borrowerPhone() || '(unset)'}`);
+  console.log(`Admin login: ${process.env.ADMIN_LOGIN ? 'configured' : 'not set'}`);
   const status = qbo.connectionStatus();
   if (!square.isConfigured()) {
     console.log('Square: not configured — bank pay stays off until the application id, location id, access token, webhook URL, and webhook signature key are set');

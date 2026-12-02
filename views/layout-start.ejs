@@ -22,6 +22,7 @@
         <a href="/pay">Make payment</a>
         <a href="/amortization">Amortization</a>
         <a href="/statement">Statement</a>
+        <% if (user.role === 'admin') { %><span class="badge">Admin</span><% } %>
         <form class="inline" method="post" action="/logout">
           <button type="submit" class="btn btn-ghost btn-sm">Sign out</button>
         </form>
