@@ -10,7 +10,7 @@ const qbo = require('./services/qbo');
 const square = require('./services/square');
 const { createOAuthRouter } = require('./routes/oauth');
 const { createAchRouter } = require('./routes/ach');
-const { statementPdf } = require('./services/statement-pdf');
+const { statementPdf, monthLabel } = require('./services/statement-pdf');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3847;
@@ -208,6 +208,7 @@ function statementContext() {
     note,
     amountDue: store.computeAmountDue(note),
     payments: store.recentPayments(12),
+    monthLabel,
     statementDate: new Intl.DateTimeFormat('en-US', {
       timeZone: 'America/Chicago',
       month: 'long',

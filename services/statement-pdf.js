@@ -12,6 +12,28 @@ function money(n) {
   return Number(n || 0).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 }
 
+const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+function monthLabel(ym) {
+  const match = /^(\d{4})-(\d{2})$/.exec(String(ym || ''));
+  if (!match) return String(ym || '');
+  const month = MONTHS[Number(match[2]) - 1];
+  return month ? `${month} ${match[1]}` : String(ym);
+}
+
 function shortDate(iso) {
   if (!iso) return '';
   const [y, m, d] = String(iso).slice(0, 10).split('-');
@@ -111,7 +133,7 @@ function statementPdf({ note, amountDue, payments, generatedAt = new Date() }) {
     line('Nothing is due right now.', 11, 16);
   } else {
     allocations.forEach((item) => {
-      const label = `${item.label || item.month} payment`;
+      const label = `${monthLabel(item.month)} payment`;
       const late = item.lateFee > 0 ? ` (includes ${money(item.lateFee)} late fee)` : '';
       pair(`${label}${late}`, money(item.total != null ? item.total : item.amount), 11);
     });
@@ -137,4 +159,4 @@ function statementPdf({ note, amountDue, payments, generatedAt = new Date() }) {
   return buildPdf(stream);
 }
 
-module.exports = { statementPdf, pdfEscape };
+module.exports = { statementPdf, pdfEscape, monthLabel };

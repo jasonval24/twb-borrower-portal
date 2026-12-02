@@ -30,7 +30,7 @@
   <dl class="kv">
     <% allocations.forEach(function(item) { %>
     <div>
-      <dt><%= item.label || item.month %> payment<% if (item.lateFee > 0) { %> (includes <%= fmtMoney(item.lateFee) %> late fee)<% } %></dt>
+      <dt><%= monthLabel(item.month) %> payment<% if (item.lateFee > 0) { %> (includes <%= fmtMoney(item.lateFee) %> late fee)<% } %></dt>
       <dd><%= fmtMoney(item.total != null ? item.total : item.amount) %></dd>
     </div>
     <% }) %>
