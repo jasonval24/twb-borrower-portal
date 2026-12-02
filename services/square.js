@@ -126,6 +126,7 @@ function encodeAchNote(intent) {
     c: intent.amountCents,
     b: snapshot.lastBalance,
     d: snapshot.dueDate || null,
+    lf: Array.isArray(snapshot.collectedLateFeeMonths) ? snapshot.collectedLateFeeMonths : [],
   };
   const text = 'TWB1 ' + JSON.stringify(payload);
   if (text.length > 500) {
@@ -164,6 +165,7 @@ function decodeAchNote(payment) {
       dueDate: payload.d,
       paymentSplit: null,
       unpaidMonths: [],
+      collectedLateFeeMonths: Array.isArray(payload.lf) ? payload.lf : [],
     },
   };
 }

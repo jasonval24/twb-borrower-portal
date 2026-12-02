@@ -100,6 +100,77 @@ test('a Square payment note can rebuild the draft after the local file is gone',
   assert.equal(decoded.amountCents, 239912);
   assert.equal(decoded.snapshot.catchUp, 4);
   assert.equal(decoded.snapshot.lastBalance, 44000);
+  assert.deepEqual(decoded.snapshot.collectedLateFeeMonths, []);
+});
+
+test('a rebuilt Square draft still remembers late fees that were not on the covered installment', () => {
+  const square = require('../services/square');
+  const store = require('../services/store');
+  const intent = {
+    id: '22222222-2222-2222-2222-222222222222',
+    noteId: 'NOTE-MURILLO-405-HABANERO',
+    amountCents: 66228,
+    snapshot: {
+      nextPaymentNumber: 114,
+      catchUp: 1,
+      principal: 202.26,
+      interest: 360.02,
+      lateFees: 100,
+      amount: 662.28,
+      lastBalance: 44428.31,
+      dueDate: '2026-10',
+      collectedLateFeeMonths: ['2026-10', '2026-11'],
+    },
+  };
+  const encoded = square.encodeAchNote(intent);
+  assert.ok(encoded.length <= 500);
+  const decoded = square.decodeAchNote({ id: 'pay_rebuilt', note: encoded });
+  assert.deepEqual(decoded.snapshot.collectedLateFeeMonths, ['2026-10', '2026-11']);
+
+  const borrower = {
+    terms: { monthlyPayment: 562.28, firstPaymentDate: '2017-05-01' },
+    state: { nextPaymentAmount: 562.28, nextPaymentNumber: 114, lastPaymentNumber: 113, ytdInterestPaid: 0, ytdYear: 2026 },
+    billing: {
+      onTimePayment: 562.28,
+      regularPayment: 562.28,
+      dueDay: 1,
+      lateFeeAmount: 50,
+      lateFeeGraceDays: 3,
+      billingStartMonth: '2026-10',
+      paidInstallments: 0,
+    },
+  };
+  store.advanceNote(borrower, decoded.snapshot, '2026-12-04');
+  const due = store.computeAmountDue(borrower, new Date(2026, 11, 4, 18));
+  const november = due.paymentSplit.allocations.find((line) => line.month === '2026-11');
+  assert.equal(november.lateFee, 0);
+  assert.equal(due.lateFees, 0);
+
+  const fromSplitOnly = {
+    terms: borrower.terms,
+    state: { ...borrower.state, nextPaymentNumber: 114, lastPaymentNumber: 113, currentPrincipalBalance: 44630.57 },
+    billing: { ...borrower.billing, paidInstallments: 0, satisfiedLateFeeMonths: [] },
+  };
+  store.advanceNote(
+    fromSplitOnly,
+    {
+      nextPaymentNumber: 114,
+      catchUp: 1,
+      principal: 202.26,
+      interest: 360.02,
+      lateFees: 100,
+      amount: 662.28,
+      lastBalance: 44428.31,
+      paymentSplit: {
+        allocations: [
+          { month: '2026-10', lateFee: 50, total: 612.28 },
+          { month: '2026-11', lateFee: 50, total: 50 },
+        ],
+      },
+    },
+    '2026-12-04'
+  );
+  assert.deepEqual(fromSplitOnly.billing.satisfiedLateFeeMonths, ['2026-10', '2026-11']);
 });
 
 test('a recorded payment with an unmoved note still needs the balance update', () => {

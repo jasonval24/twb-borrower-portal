@@ -583,10 +583,19 @@ function createAchIntent({ note, due, accountHolderName, selection }) {
   return intent;
 }
 
+function collectedLateFeeMonths(snapshot) {
+  if (Array.isArray(snapshot.collectedLateFeeMonths) && snapshot.collectedLateFeeMonths.length) {
+    return snapshot.collectedLateFeeMonths;
+  }
+  const lines = snapshot.paymentSplit && snapshot.paymentSplit.allocations;
+  if (!Array.isArray(lines)) return [];
+  return lines.filter((line) => Number(line.lateFee) > 0 && line.month).map((line) => line.month);
+}
+
 function advanceNote(note, snapshot, payDate) {
   if (note.billing) {
     note.billing.paidInstallments = Number(note.billing.paidInstallments || 0) + snapshot.catchUp;
-    const collected = snapshot.collectedLateFeeMonths || [];
+    const collected = collectedLateFeeMonths(snapshot);
     if (collected.length) {
       const prior = Array.isArray(note.billing.satisfiedLateFeeMonths) ? note.billing.satisfiedLateFeeMonths : [];
       note.billing.satisfiedLateFeeMonths = [...new Set([...prior, ...collected])].sort();
