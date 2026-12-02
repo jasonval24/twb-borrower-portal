@@ -20,6 +20,8 @@ test('a borrower statement is a one-page PDF with the balance and a payment', ()
   assert.match(text, /Jorge & Daniella Murillo/);
   assert.match(text, /MURILLO-PMT-0113/);
   assert.match(text, /Borrower statement/);
+  assert.match(text, /November 2026 payment/);
+  assert.match(text, /December 2026 payment/);
   assert.equal(text.includes('/receipt/'), false);
   const start = text.lastIndexOf('startxref');
   const xref = Number(text.slice(start).match(/startxref\n(\d+)/)[1]);
