@@ -12,6 +12,7 @@ const square = require('./services/square');
 const { createOAuthRouter } = require('./routes/oauth');
 const { createAchRouter } = require('./routes/ach');
 const { statementPdf, monthLabel } = require('./services/statement-pdf');
+const { listBorrowerDocuments, resolveBorrowerDocument } = require('./services/borrower-documents');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3847;
@@ -202,7 +203,19 @@ app.get('/dashboard', requireAuth, (req, res) => {
     amountDue,
     monthKey: store.monthKey(),
     openAch: store.getOpenAchIntent(note.noteId),
+    documents: listBorrowerDocuments(),
   });
+});
+
+app.get('/documents/:id', requireAuth, (req, res) => {
+  const doc = resolveBorrowerDocument(req.params.id);
+  if (!doc) {
+    return res.status(404).render('error', {
+      title: 'Document not found',
+      message: 'That document is not available.',
+    });
+  }
+  res.download(doc.filePath, doc.downloadName);
 });
 
 /** Amortization is independent of QBO — local schedule only. */
