@@ -30,7 +30,9 @@ Dev with auto-reload: `npm run dev`
 | Path | Description |
 |------|-------------|
 | `/login` | Demo borrower sign-in (session cookie) |
-| `/dashboard` | Balance, next payment split, YTD interest, recent history |
+| `/dashboard` | Balance, next payment split, YTD interest, recent history, signed deed and note downloads |
+| `/documents/deed-of-trust` | Signed deed of trust PDF (sign-in required) |
+| `/documents/promissory-note` | Signed promissory note PDF (sign-in required) |
 | `/pay` | ACH-only Square bank draft for the amount due. The note updates when Square reports the transfer complete |
 | `/receipt/:id` | Confirmation + principal/interest + QBO status |
 | `/amortization` | Local schedule from `data/amortization.json` (independent of QBO) |

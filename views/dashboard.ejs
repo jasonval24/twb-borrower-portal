@@ -68,6 +68,12 @@
     <% } else { %>
     <p>This note has no remaining payments.</p>
     <% } %>
+    <p class="hint">Signed documents for this note</p>
+    <div class="actions">
+      <% (documents || []).forEach(function(doc) { %>
+      <a class="btn btn-secondary" href="<%= doc.href %>"><%= doc.title %></a>
+      <% }); %>
+    </div>
   </article>
 
   <article class="card">
