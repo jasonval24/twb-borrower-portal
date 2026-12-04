@@ -28,8 +28,8 @@ function listBorrowerDocuments() {
 }
 
 function resolveBorrowerDocument(id) {
+  if (typeof id !== 'string' || !Object.hasOwn(DOCUMENTS, id)) return null;
   const doc = DOCUMENTS[id];
-  if (!doc || id.includes('/') || id.includes('..')) return null;
   const filePath = path.join(DIR, doc.filename);
   if (!filePath.startsWith(DIR + path.sep)) return null;
   if (!fs.existsSync(filePath)) return null;

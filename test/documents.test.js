@@ -23,4 +23,6 @@ test('the dashboard can link the signed deed and promissory note', () => {
   }
   assert.equal(resolveBorrowerDocument('../note'), null);
   assert.equal(resolveBorrowerDocument('lien-report'), null);
+  assert.equal(resolveBorrowerDocument('constructor'), null);
+  assert.equal(resolveBorrowerDocument('toString'), null);
 });
