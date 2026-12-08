@@ -40,6 +40,43 @@ Dev with auto-reload: `npm run dev`
 | `/oauth/connect` | Starts Intuit OAuth authorize redirect |
 | `/oauth/callback` | OAuth redirect URI — exchanges code, stores tokens |
 | `/health` | JSON health + QBO readiness |
+| `POST /mcp` | Read-only loan status for the voice agent. Bearer token required. No borrower session |
+
+## Voice agent loan lookup
+
+`POST /mcp` is a stateless [MCP Streamable HTTP](https://modelcontextprotocol.io) endpoint for the hosted voice agent. It exposes one read-only tool, `get_loan_status`. It does not use the borrower session, and it does not call Square or QuickBooks.
+
+Send `Authorization: Bearer <AGENT_API_TOKEN>`. The token is the `AGENT_API_TOKEN` environment variable. A missing token, a wrong token, and an empty `AGENT_API_TOKEN` all get `401`. The comparison is constant time.
+
+Public URL: `https://servicing.txwbllc.com/mcp`
+
+Tool input:
+
+```json
+{ "identifier": "<cell phone or note number>" }
+```
+
+`identifier` is the borrower cell phone or the loan note number. Phone numbers may include spaces, dashes, parentheses, or a leading `+1`.
+
+Tool output when a loan matches:
+
+| Field | Meaning |
+| --- | --- |
+| `found` | `true` |
+| `asOf` | Timestamp of the amount-due calculation |
+| `amountDue` | Full amount currently due |
+| `principalBalance` | Unpaid principal |
+| `minimumPayment` | Monthly payment plus late fees due |
+| `lateFeesDue` | Late fees due |
+| `nextDueDate` | Next payment due date on the note |
+| `monthlyPayment` | Monthly payment amount |
+| `paymentStatus.lastPaymentDate` | Date of the last posted payment, or of an unposted bank draft when nothing has posted |
+| `paymentStatus.lastPaymentAmount` | Amount of that payment |
+| `paymentStatus.lastPaymentPosting` | `posted`, `pending`, or `none` |
+| `paymentStatus.bankDraftPending` | Whether a bank draft is still open |
+| `paymentStatus.pendingDraftAmount` | Amount of that draft, or `null` |
+
+When nothing matches, the tool returns `found: false` and a message, and no loan fields. Live figures come from the portal ledger (`TWB_DATA_DIR`), not from the seed files in `data/`.
 
 ## Sample note — Murillo
 
