@@ -113,10 +113,15 @@ function formatSms(kind, intent) {
   }
 }
 
-function kindForSettleStatus(status) {
+function kindForSettleStatus(status, intent) {
   if (status === 'pending') return ['submitted'];
   if (status === 'applied') return ['submitted', 'cleared'];
   if (status === 'failed') return ['failed'];
+  if (status === 'noop' && intent) {
+    if (intent.status === 'COMPLETED') return ['submitted', 'cleared'];
+    if (intent.status === 'FAILED' || intent.status === 'CANCELED') return ['failed'];
+    if (intent.status === 'PENDING') return ['submitted'];
+  }
   return [];
 }
 
@@ -186,8 +191,6 @@ async function notifyIntent(store, intent, kind, note) {
 
 async function notifySettleOutcome(store, payment, outcome) {
   if (!store || !outcome) return [];
-  const kinds = kindForSettleStatus(outcome.status);
-  if (!kinds.length) return [];
   const intents = typeof store.getAchIntents === 'function' ? store.getAchIntents() : [];
   const intent =
     intents.find(
@@ -197,6 +200,8 @@ async function notifySettleOutcome(store, payment, outcome) {
         (outcome.confirmationId && item.confirmationId === outcome.confirmationId)
     ) || null;
   if (!intent) return [];
+  const kinds = kindForSettleStatus(outcome.status, intent);
+  if (!kinds.length) return [];
   const note = store.getNote();
   const results = [];
   for (const kind of kinds) {

@@ -749,8 +749,9 @@ function restoreAchIntent(payment) {
   const data = readAch();
   const existing = findAchIntent(data, payment) || data.intents.find((item) => item.id === decoded.id);
   if (existing) {
-    if (payment.created_at && existing.createdAt !== payment.created_at) {
+    if (payment.created_at && (existing.createdAt !== payment.created_at || existing.createdAtUntrusted)) {
       existing.createdAt = payment.created_at;
+      existing.createdAtUntrusted = false;
       existing.updatedAt = new Date().toISOString();
       writeAch(data);
     }
@@ -773,6 +774,7 @@ function restoreAchIntent(payment) {
     smsClearedSentAt: null,
     smsFailedSentAt: null,
     createdAt: payment.created_at || new Date().toISOString(),
+    createdAtUntrusted: !payment.created_at,
     updatedAt: new Date().toISOString(),
   };
   data.intents.push(intent);
@@ -876,7 +878,10 @@ function settleAchFromSquareNow(payment) {
 
   intent.squarePaymentId = payment.id || intent.squarePaymentId;
   intent.squareStatus = payment.status || intent.squareStatus;
-  if (payment.created_at) intent.createdAt = payment.created_at;
+  if (payment.created_at) {
+    intent.createdAt = payment.created_at;
+    intent.createdAtUntrusted = false;
+  }
   intent.updatedAt = new Date().toISOString();
 
   if (decision.action === 'noop') {
@@ -989,6 +994,29 @@ function useBorrowerGhlContactId() {
   return true;
 }
 
+function timestampMs(value) {
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function submittedAtIsTrusted(submittedAt, payment, intent) {
+  if (!submittedAt) return false;
+  if (intent && intent.createdAtUntrusted && intent.createdAt === submittedAt) return false;
+  const submittedMs = timestampMs(submittedAt);
+  if (submittedMs == null) return false;
+  const clearedMs = timestampMs(payment.clearedAt || payment.postedAt);
+  // A restore/discovery timestamp lands at or after settlement, not when the borrower paid.
+  if (clearedMs != null && submittedMs > clearedMs) return false;
+  return true;
+}
+
+function trustedSubmittedAt(payment, intent) {
+  const candidates = [];
+  if (intent && intent.createdAt) candidates.push(intent.createdAt);
+  if (payment.submittedAt) candidates.push(payment.submittedAt);
+  return candidates.find((value) => submittedAtIsTrusted(value, payment, intent)) || null;
+}
+
 function findIntentForPayment(payment, intents) {
   return (
     intents.find(
@@ -1015,7 +1043,7 @@ function correctAchPaymentDates() {
       payment.method === 'ACH bank transfer' || Boolean(payment.squarePaymentId) || Boolean(payment.achIntentId);
     if (!isAch) continue;
     const intent = findIntentForPayment(payment, intents);
-    const submittedAt = (intent && intent.createdAt) || payment.submittedAt || null;
+    const submittedAt = trustedSubmittedAt(payment, intent);
     if (!submittedAt) continue;
     const submittedDate = chicagoDate(submittedAt);
     if (payment.date !== submittedDate) {

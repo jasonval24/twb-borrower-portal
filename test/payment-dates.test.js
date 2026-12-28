@@ -186,6 +186,35 @@ test('already posted ACH history is rewritten from the submission timestamp', ()
   assert.equal(store.correctAchPaymentDates(), false);
 });
 
+test('a restored draft timestamp after settlement does not rewrite payment history', () => {
+  resetLedger();
+  const intent = monthlyIntent({
+    status: 'COMPLETED',
+    confirmationId: 'pay_dec2_evening',
+    createdAt: '2026-12-07T18:05:00.000Z',
+    createdAtUntrusted: true,
+  });
+  const payments = readJson('payments.json');
+  payments.payments.push({
+    paymentNumber: 114,
+    date: CLEARED_DATE,
+    amount: intent.amount,
+    principal: intent.snapshot.principal,
+    interest: intent.snapshot.interest,
+    confirmationId: intent.squarePaymentId,
+    squarePaymentId: intent.squarePaymentId,
+    achIntentId: intent.id,
+    method: 'ACH bank transfer',
+    postedAt: '2026-12-07T18:00:00.000Z',
+  });
+  writeJson('payments.json', payments);
+
+  store.correctAchPaymentDates();
+  const kept = store.getPaymentByConfirmation(intent.squarePaymentId);
+  assert.equal(kept.date, CLEARED_DATE);
+  assert.equal(kept.submittedAt, undefined);
+});
+
 test('pending ACH notices and payment history show the submission date', async () => {
   resetLedger();
   monthlyIntent();

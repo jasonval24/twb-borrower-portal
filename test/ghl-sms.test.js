@@ -247,6 +247,38 @@ test('webhook-style settle sends submitted then cleared once each', async () => 
   assert.ok(saved.smsClearedSentAt);
 });
 
+test('a later completed webhook retries a cleared SMS that did not send', async () => {
+  resetLedger();
+  configureGhl();
+  const messages = [];
+  ghlSms.setTransport(async () => ({ ok: false, status: 500 }));
+
+  const intent = monthlyIntent();
+  store.settleAchFromSquare(squarePayment(intent, 'PENDING'));
+  await ghlSms.flush();
+  store.settleAchFromSquare(squarePayment(intent, 'COMPLETED'));
+  await ghlSms.flush();
+  assert.equal(Boolean(store.getAchIntents().find((item) => item.id === intent.id).smsClearedSentAt), false);
+
+  ghlSms.setTransport(async (_url, options) => {
+    messages.push(JSON.parse(options.body).message);
+    return { ok: true, status: 200 };
+  });
+  const retry = store.settleAchFromSquare(squarePayment(intent, 'COMPLETED'));
+  assert.equal(retry.status, 'noop');
+  await ghlSms.flush();
+  assert.equal(messages.length, 2);
+  assert.match(messages[0], /Recibimos su pago por transferencia bancaria ACH/);
+  assert.match(messages[1], /ya se acreditó y quedó aplicado/);
+  const saved = store.getAchIntents().find((item) => item.id === intent.id);
+  assert.ok(saved.smsSubmittedSentAt);
+  assert.ok(saved.smsClearedSentAt);
+
+  store.settleAchFromSquare(squarePayment(intent, 'COMPLETED'));
+  await ghlSms.flush();
+  assert.equal(messages.length, 2);
+});
+
 test('a failed bank draft sends one neutral not-completed notice', async () => {
   resetLedger();
   configureGhl();
