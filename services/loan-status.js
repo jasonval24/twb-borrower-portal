@@ -17,7 +17,10 @@ function noteKey(value) {
 }
 
 function dateOnly(value) {
-  const match = /^(\d{4}-\d{2}-\d{2})/.exec(String(value || ''));
+  const text = String(value || '');
+  if (!text) return null;
+  if (text.includes('T')) return store.chicagoDate(text);
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(text);
   return match ? match[1] : null;
 }
 

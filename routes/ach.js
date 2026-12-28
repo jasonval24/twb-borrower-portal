@@ -139,6 +139,7 @@ function createAchRouter({ store, square, requireAuth }) {
       status: 'PENDING',
       squarePaymentId: created.payment.id,
       squareStatus: created.payment.status || 'PENDING',
+      ...(created.payment.created_at ? { createdAt: created.payment.created_at } : {}),
     });
 
     let settled;

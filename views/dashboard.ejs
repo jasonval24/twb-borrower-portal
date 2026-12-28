@@ -9,13 +9,14 @@
 </div>
 
 <% if (openAch) { %>
+<% const submittedOn = openAch.createdAt ? fmtDate(openAch.createdAt) : null; %>
 <div class="alert alert-info">
   <% if (openAch.status === 'COMPLETED_UNAPPLIED') { %>
-  A bank draft for <%= fmtMoney(openAch.amount) %> cleared and still needs to be matched to this note.
+  A bank draft for <%= fmtMoney(openAch.amount) %><% if (submittedOn && submittedOn !== '—') { %> submitted on <%= submittedOn %><% } %> cleared and still needs to be matched to this note.
   <% } else if (openAch.status === 'unknown') { %>
-  A bank draft for <%= fmtMoney(openAch.amount) %> was sent and is waiting on confirmation. Do not pay again.
+  A bank draft for <%= fmtMoney(openAch.amount) %><% if (submittedOn && submittedOn !== '—') { %> submitted on <%= submittedOn %><% } %> was sent and is waiting on confirmation. Do not pay again.
   <% } else { %>
-  A bank draft for <%= fmtMoney(openAch.amount) %> is processing. The amount due stays until Square marks it complete.
+  A bank draft for <%= fmtMoney(openAch.amount) %><% if (submittedOn && submittedOn !== '—') { %> submitted on <%= submittedOn %><% } %> is processing. The amount due stays until Square marks it complete.
   <% } %>
 </div>
 <% } %>

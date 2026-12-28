@@ -233,6 +233,26 @@ test('an open draft with no posted payment is pending', () => {
   assert.equal(status.nextDueDate, null);
 });
 
+test('a late-evening Central draft reports the Chicago submission date', () => {
+  const money = (n) => Math.round(Number(n) * 100) / 100;
+  const status = lookupLoanStatus('NOTE-1', {
+    store: {
+      getNote: () => ({
+        noteId: 'NOTE-1',
+        borrower: { phone: '5551112222' },
+        state: { currentPrincipalBalance: 10, nextPaymentDueDate: null },
+      }),
+      computeAmountDue: () => ({ total: 0, lateFees: 0, onTimePayment: 50, asOf: '2026-12-08T00:00:00.000Z' }),
+      paymentChoices: () => ({ monthly: 50, lateFees: 0, minimum: 50, balance: 0 }),
+      recentPayments: () => [],
+      getOpenAchIntent: () => ({ amount: 50, createdAt: '2026-12-03T02:24:45Z' }),
+      money,
+    },
+  });
+  assert.equal(status.paymentStatus.lastPaymentPosting, 'pending');
+  assert.equal(status.paymentStatus.lastPaymentDate, '2026-12-02');
+});
+
 test('lookup calls only the read helpers', () => {
   const real = require('../services/store');
   const calls = [];
