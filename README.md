@@ -33,7 +33,7 @@ Dev with auto-reload: `npm run dev`
 | `/dashboard` | Balance, next payment split, YTD interest, recent history, signed deed and note downloads |
 | `/documents/deed-of-trust` | Signed deed of trust PDF (sign-in required) |
 | `/documents/promissory-note` | Signed promissory note PDF (sign-in required) |
-| `/pay` | ACH-only Square bank draft for the amount due. The note updates when Square reports the transfer complete |
+| `/pay` | ACH-only Square bank draft for the amount due. The note updates when Square reports the transfer complete. When GoHighLevel is configured, the borrower also gets a Spanish SMS receipt when the draft is submitted, cleared, or not completed |
 | `/receipt/:id` | Confirmation + principal/interest + QBO status |
 | `/amortization` | Local schedule from `data/amortization.json` (independent of QBO) |
 | `/settings/qbo` | QBO connection status + **Connect QuickBooks** OAuth |
@@ -70,7 +70,7 @@ Tool output when a loan matches:
 | `lateFeesDue` | Late fees due |
 | `nextDueDate` | Next payment due date on the note |
 | `monthlyPayment` | Monthly payment amount |
-| `paymentStatus.lastPaymentDate` | Date of the last posted payment, or of an unposted bank draft when nothing has posted |
+| `paymentStatus.lastPaymentDate` | America/Chicago date the last payment was submitted, or of an unposted bank draft when nothing has posted |
 | `paymentStatus.lastPaymentAmount` | Amount of that payment |
 | `paymentStatus.lastPaymentPosting` | `posted`, `pending`, or `none` |
 | `paymentStatus.bankDraftPending` | Whether a bank draft is still open |
@@ -89,7 +89,7 @@ UI and footer are clearly labeled **DEMO**.
 
 ## Environment variables
 
-See `.env.example`.
+See `.env.example`. ACH SMS receipts use `GHL_API_TOKEN` (or `GHL_TWB_PIT_TOKEN`), optional `GHL_FROM_NUMBER`, and `note.borrower.ghlContactId` or `GHL_BORROWER_CONTACT_ID`. If the token or contact id is missing, the portal skips the text and still records the payment.
 
 | Variable | Purpose |
 |----------|---------|
@@ -165,4 +165,4 @@ Create those accounts in the TWB QBO company if needed. Copy each account **Id**
 
 ## Non-goals
 
-Multi-borrower admin, leasing, work orders, collections, SMS/Twilio, QBO invoicing, QBO-as-amort-source.
+Multi-borrower admin, leasing, work orders, collections, QBO invoicing, QBO-as-amort-source. ACH receipts may be sent by GoHighLevel SMS when `GHL_API_TOKEN` or `GHL_TWB_PIT_TOKEN` is set.

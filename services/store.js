@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const square = require('./square');
+const ghlSms = require('./ghl-sms');
 
 const SEED_DIR = path.join(__dirname, '..', 'data');
 const DATA = process.env.TWB_DATA_DIR ? path.resolve(process.env.TWB_DATA_DIR) : SEED_DIR;
@@ -385,8 +386,28 @@ function getPaymentByConfirmation(confirmationId) {
   return getPayments().find((p) => p.confirmationId === confirmationId) || null;
 }
 
-function chicagoDate(d = new Date()) {
+function asDate(value) {
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+  if (value == null || value === '') return null;
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+/** Calendar date in America/Chicago as YYYY-MM-DD. Accepts a Date or an ISO timestamp. */
+function chicagoDate(value = new Date()) {
+  const d = asDate(value) || new Date();
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(d);
+}
+
+function submissionTimestamp(intent, payment) {
+  if (payment && payment.created_at) return payment.created_at;
+  if (intent && intent.createdAt) return intent.createdAt;
+  return null;
+}
+
+function submissionDate(intent, payment) {
+  const ts = submissionTimestamp(intent, payment);
+  return ts ? chicagoDate(ts) : chicagoDate();
 }
 
 function readAch() {
@@ -398,6 +419,10 @@ function readAch() {
     if (err.code === 'ENOENT') return { intents: [] };
     throw err;
   }
+}
+
+function getAchIntents() {
+  return readAch().intents;
 }
 
 function writeAch(data) {
@@ -574,6 +599,9 @@ function createAchIntent({ note, due, accountHolderName, selection }) {
     snapshot,
     confirmationId: null,
     failureMessage: null,
+    smsSubmittedSentAt: null,
+    smsClearedSentAt: null,
+    smsFailedSentAt: null,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
@@ -653,8 +681,23 @@ function applySettledPayment(intent, squarePaymentId) {
     throw err;
   }
 
-  const payDate = (existing && existing.date) || chicagoDate();
+  const submittedAt = submissionTimestamp(intent);
+  const payDate = submissionDate(intent);
+  const clearedAt = new Date().toISOString();
   if (plan === 'finish-note') {
+    if (existing) {
+      existing.date = payDate;
+      if (submittedAt) existing.submittedAt = submittedAt;
+      if (!existing.clearedAt) existing.clearedAt = existing.postedAt || clearedAt;
+      const store = readJson(PAYMENTS_PATH);
+      const row = (store.payments || []).find((item) => item.confirmationId === confirmationId);
+      if (row) {
+        row.date = existing.date;
+        if (existing.submittedAt) row.submittedAt = existing.submittedAt;
+        if (existing.clearedAt) row.clearedAt = existing.clearedAt;
+        writeJson(PAYMENTS_PATH, store);
+      }
+    }
     advanceNote(note, snapshot, payDate);
     writeJson(NOTE_PATH, note);
     return { payment: existing, note };
@@ -678,7 +721,9 @@ function applySettledPayment(intent, squarePaymentId) {
     cardLast4: null,
     squarePaymentId,
     achIntentId: intent.id,
-    postedAt: new Date().toISOString(),
+    submittedAt: submittedAt || null,
+    postedAt: clearedAt,
+    clearedAt,
     qboStatus: 'pending',
     qboMessage: 'Recorded when Square marked the bank draft complete. Not posted to QuickBooks from the portal.',
     qboTxnId: null,
@@ -703,7 +748,15 @@ function restoreAchIntent(payment) {
   if (!decoded) return null;
   const data = readAch();
   const existing = findAchIntent(data, payment) || data.intents.find((item) => item.id === decoded.id);
-  if (existing) return existing;
+  if (existing) {
+    if (payment.created_at && (existing.createdAt !== payment.created_at || existing.createdAtUntrusted)) {
+      existing.createdAt = payment.created_at;
+      existing.createdAtUntrusted = false;
+      existing.updatedAt = new Date().toISOString();
+      writeAch(data);
+    }
+    return existing;
+  }
   const intent = {
     id: decoded.id,
     noteId: decoded.noteId,
@@ -717,7 +770,11 @@ function restoreAchIntent(payment) {
     snapshot: decoded.snapshot,
     confirmationId: null,
     failureMessage: null,
-    createdAt: new Date().toISOString(),
+    smsSubmittedSentAt: null,
+    smsClearedSentAt: null,
+    smsFailedSentAt: null,
+    createdAt: payment.created_at || new Date().toISOString(),
+    createdAtUntrusted: !payment.created_at,
     updatedAt: new Date().toISOString(),
   };
   data.intents.push(intent);
@@ -798,6 +855,12 @@ function reverseSandboxTestDraft() {
 }
 
 function settleAchFromSquare(payment) {
+  const outcome = settleAchFromSquareNow(payment);
+  ghlSms.scheduleSettleSms(module.exports, payment, outcome);
+  return outcome;
+}
+
+function settleAchFromSquareNow(payment) {
   if (payment && payment.id === SANDBOX_TEST_DRAFT_ID) return { status: 'ignored' };
   let data = readAch();
   let intent = findAchIntent(data, payment);
@@ -809,13 +872,23 @@ function settleAchFromSquare(payment) {
   if (!intent) return { status: 'ignored' };
 
   const decision = square.decideSettlement(intent, payment);
-  if (decision.action === 'noop' || decision.action === 'ignore') {
-    return { status: decision.action };
+  if (decision.action === 'ignore') {
+    return { status: 'ignore' };
   }
 
   intent.squarePaymentId = payment.id || intent.squarePaymentId;
   intent.squareStatus = payment.status || intent.squareStatus;
+  if (payment.created_at) {
+    intent.createdAt = payment.created_at;
+    intent.createdAtUntrusted = false;
+  }
   intent.updatedAt = new Date().toISOString();
+
+  if (decision.action === 'noop') {
+    writeAch(data);
+    correctAchPaymentDates();
+    return { status: 'noop' };
+  }
 
   if (decision.action === 'pending') {
     intent.status = 'PENDING';
@@ -848,6 +921,7 @@ function settleAchFromSquare(payment) {
       intent.status = 'COMPLETED';
       intent.failureMessage = null;
       writeAch(data);
+      correctAchPaymentDates();
       return { status: 'applied' };
     }
     if (err.code === 'SCHEDULE_MOVED') {
@@ -911,6 +985,84 @@ function useBorrowerPhone() {
   return true;
 }
 
+function useBorrowerGhlContactId() {
+  const note = getNote();
+  if (!note || note.noteId !== 'NOTE-MURILLO-405-HABANERO' || !note.borrower) return false;
+  if (String(note.borrower.ghlContactId || '').trim()) return false;
+  note.borrower.ghlContactId = '0AtQaVfF2JqJuzjE6dXR';
+  writeJson(NOTE_PATH, note);
+  return true;
+}
+
+function timestampMs(value) {
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function submittedAtIsTrusted(submittedAt, payment, intent) {
+  if (!submittedAt) return false;
+  if (intent && intent.createdAtUntrusted && intent.createdAt === submittedAt) return false;
+  const submittedMs = timestampMs(submittedAt);
+  if (submittedMs == null) return false;
+  const clearedMs = timestampMs(payment.clearedAt || payment.postedAt);
+  // A restore/discovery timestamp lands at or after settlement, not when the borrower paid.
+  if (clearedMs != null && submittedMs > clearedMs) return false;
+  return true;
+}
+
+function trustedSubmittedAt(payment, intent) {
+  const candidates = [];
+  if (intent && intent.createdAt) candidates.push(intent.createdAt);
+  if (payment.submittedAt) candidates.push(payment.submittedAt);
+  return candidates.find((value) => submittedAtIsTrusted(value, payment, intent)) || null;
+}
+
+function findIntentForPayment(payment, intents) {
+  return (
+    intents.find(
+      (intent) =>
+        (payment.achIntentId && intent.id === payment.achIntentId) ||
+        (payment.squarePaymentId && intent.squarePaymentId === payment.squarePaymentId) ||
+        (payment.confirmationId && intent.squarePaymentId === payment.confirmationId) ||
+        (payment.confirmationId && intent.confirmationId === payment.confirmationId)
+    ) || null
+  );
+}
+
+/**
+ * ACH history should show the day the borrower submitted the draft, not the day it cleared.
+ * Rewrites stored ACH rows from the intent / Square created_at when that timestamp is known.
+ */
+function correctAchPaymentDates() {
+  const store = readJson(PAYMENTS_PATH);
+  const payments = store.payments || [];
+  const intents = readAch().intents;
+  let changed = false;
+  for (const payment of payments) {
+    const isAch =
+      payment.method === 'ACH bank transfer' || Boolean(payment.squarePaymentId) || Boolean(payment.achIntentId);
+    if (!isAch) continue;
+    const intent = findIntentForPayment(payment, intents);
+    const submittedAt = trustedSubmittedAt(payment, intent);
+    if (!submittedAt) continue;
+    const submittedDate = chicagoDate(submittedAt);
+    if (payment.date !== submittedDate) {
+      payment.date = submittedDate;
+      changed = true;
+    }
+    if (payment.submittedAt !== submittedAt) {
+      payment.submittedAt = submittedAt;
+      changed = true;
+    }
+    if (!payment.clearedAt && payment.postedAt) {
+      payment.clearedAt = payment.postedAt;
+      changed = true;
+    }
+  }
+  if (changed) writeJson(PAYMENTS_PATH, { payments });
+  return changed;
+}
+
 function recentPayments(limit = 12) {
   const payments = getPayments()
     .slice()
@@ -936,11 +1088,16 @@ module.exports = {
   advanceNote,
   buildPaymentSplit,
   getOpenAchIntent,
+  getAchIntents,
   createAchIntent,
   updateAchIntent,
   settleAchFromSquare,
   reconcileAchFromSquare,
   reverseSandboxTestDraft,
   useBorrowerPhone,
+  useBorrowerGhlContactId,
   usePromissoryPaymentTerms,
+  chicagoDate,
+  correctAchPaymentDates,
+  restoreAchIntent,
 };

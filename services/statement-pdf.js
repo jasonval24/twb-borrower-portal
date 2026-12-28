@@ -36,7 +36,11 @@ function monthLabel(ym) {
 
 function shortDate(iso) {
   if (!iso) return '';
-  const [y, m, d] = String(iso).slice(0, 10).split('-');
+  const text = String(iso);
+  const ymd = text.includes('T')
+    ? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(new Date(text))
+    : text.slice(0, 10);
+  const [y, m, d] = String(ymd).split('-');
   if (!y || !m || !d) return String(iso);
   return `${m}/${d}/${y}`;
 }

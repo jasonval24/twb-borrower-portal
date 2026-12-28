@@ -44,12 +44,13 @@
   <article class="card">
     <h2>Pay from your bank</h2>
     <% if (openAch) { %>
+      <% const submittedOn = openAch.createdAt ? fmtDate(openAch.createdAt) : null; %>
       <% if (openAch.status === 'COMPLETED_UNAPPLIED') { %>
-      <div class="alert alert-error">The bank draft for <%= fmtMoney(openAch.amount) %> cleared, and it still needs to be matched to this note. Contact Texas Wealth Builders before paying again.</div>
+      <div class="alert alert-error">The bank draft for <%= fmtMoney(openAch.amount) %><% if (submittedOn && submittedOn !== '—') { %> submitted on <%= submittedOn %><% } %> cleared, and it still needs to be matched to this note. Contact Texas Wealth Builders before paying again.</div>
       <% } else if (openAch.status === 'unknown') { %>
-      <div class="alert alert-info">A bank draft for <%= fmtMoney(openAch.amount) %> was sent and this page did not get a confirmation. Do not pay again. Contact Texas Wealth Builders.</div>
+      <div class="alert alert-info">A bank draft for <%= fmtMoney(openAch.amount) %><% if (submittedOn && submittedOn !== '—') { %> submitted on <%= submittedOn %><% } %> was sent and this page did not get a confirmation. Do not pay again. Contact Texas Wealth Builders.</div>
       <% } else { %>
-      <div class="alert alert-info">A bank draft for <%= fmtMoney(openAch.amount) %> is processing. It usually clears in 2 to 3 business days. The balance updates when it clears.</div>
+      <div class="alert alert-info">A bank draft for <%= fmtMoney(openAch.amount) %><% if (submittedOn && submittedOn !== '—') { %> submitted on <%= submittedOn %><% } %> is processing. It usually clears in 2 to 3 business days. The balance updates when it clears.</div>
       <% } %>
       <%- include('pay-choices', { disabled: true }) %>
     <% } else if (!(amountDue.total > 0)) { %>

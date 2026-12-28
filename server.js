@@ -88,7 +88,11 @@ function createApp() {
       Number(n || 0).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
     res.locals.fmtDate = (iso) => {
       if (!iso) return '—';
-      const [y, m, d] = String(iso).slice(0, 10).split('-');
+      const text = String(iso);
+      if (text.includes('T') && Number.isNaN(new Date(text).getTime())) return '—';
+      const ymd = text.includes('T') ? store.chicagoDate(text) : text.slice(0, 10);
+      const [y, m, d] = String(ymd).split('-');
+      if (!y || !m || !d) return '—';
       return `${m}/${d}/${y}`;
     };
     next();
@@ -327,8 +331,14 @@ if (require.main === module) {
   if (store.useBorrowerPhone()) {
     console.log('Borrower sign-in phone updated.');
   }
+  if (store.useBorrowerGhlContactId()) {
+    console.log('Borrower GoHighLevel contact id stored on the note.');
+  }
   if (store.usePromissoryPaymentTerms()) {
     console.log('Base payment is $562.28. A $50 late fee applies more than 3 days after the due date.');
+  }
+  if (store.correctAchPaymentDates()) {
+    console.log('ACH payment history now shows the date each bank draft was submitted.');
   }
 
   const app = createApp();
